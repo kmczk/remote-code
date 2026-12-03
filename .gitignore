@@ -1,0 +1,61 @@
+config.json
+network-names.json
+.vapid-private.pem
+.push-subs.json
+.tether-ssid
+.tether-autojoin-ok
+.tether-clat-ok
+.tether-state
+.network-state
+*.log
+uploads/
+voice_data/
+__pycache__/
+term-titles.json
+extensions
+.dialogwatch/
+.themed-icons/
+.models-cache.json
+previews/
+inbox-state.json
+formal/.venv/
+formal/tools/
+formal/.venv314/
+.*.tmp
+
+# 作業の見通し（bin/rc-progress）の動いている状態と実績。マシンごと
+progress.json
+progress-state/
+progress-history.json
+.apns-devices.json
+.push-unread.json
+netlog/
+applog/
+.loginwindow-type/
+
+# 形式検証の TLC の出力（run.sh が作る）と、config.json の手元の控え
+formal/**/.tlc/
+config.json.bak-*
+
+# 提案（suggest.py）の覚え・最初の発言の控え・取り元の覚え。マシンごと
+.suggest/
+
+# 合言葉のハッシュ（rc_auth.py）。マシンごと
+auth.json
+auth.json.lock
+auth.json.tmp
+
+# 資料の書き手の覚え（builtin/share_origins.py）
+.share-origins.json
+# 導入のスクリプトが Claude Code の設定に足した物の覚え（scripts/claude-settings.py）
+.claude-settings-added.json
+
+# 導入のときの QR（install.sh）
+.pair-qr.png
+
+# Mac タブの補助プログラムのソケット・画面・記録（builtin/mactab.py。配る Mac の置き場）
+/mactab/
+# 使う人のカード・ページの値・カードから動かすコマンドの登録（dist-api.md 7 章）
+/cards/
+/page-values/
+/card-commands.json

@@ -1,0 +1,38 @@
+{
+  "app_name": "Remote Code",
+  "port": 8787,
+  "ttyd_port": 7681,
+  "dirs": {
+    "ホーム": "~"
+  },
+  "jobs_prefix": "com.remotecode.",
+  "runnable_jobs": [],
+  "job_names": {},
+  "vpn_services": [],
+  "theme": "#D97757",
+  "push_contact": "mailto:you@example.com",
+  "claude_bin": "",
+  "tmux_bin": "",
+  "usage_cache": "~/.claude/.usage-cache.json",
+  "logo": {
+    "image": "",
+    "text": "",
+    "color": ""
+  },
+  "hidden_sessions": [],
+  "suggest": {
+    "enabled": false,
+    "session_dir": "~",
+    "judge_model": "haiku",
+    "check_model": "haiku",
+    "check_tools": [
+      "mcp__claude_ai_Google_Calendar__list_events"
+    ],
+    "session_model": "",
+    "max_open": 3,
+    "env": {},
+    "rules": "",
+    "session_hint": "",
+    "sources": []
+  }
+}
