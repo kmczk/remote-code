@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote Code Support</title>
+<meta name="description" content="Getting started, FAQ, and contact for Remote Code, an app for using the Terminal of your own Mac from your iPhone.">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<main class="ux-page">
+  <div class="rc-head"><h1>Remote Code Support</h1></div>
+  <p class="ux-lead">Remote Code lets you use the Terminal of your own Mac from your iPhone. If you use Claude Code on that Mac, you can also read its conversations in a view made for your iPhone and answer its questions.</p>
+  <nav class="rc-nav">
+    <a href="#start">Getting started</a>
+    <a href="#purchase">Mac tab and notifications</a>
+    <a href="#permissions">Mac permissions</a>
+    <a href="#faq">FAQ</a>
+    <a href="#contact">Contact</a>
+    <a href="privacy/">Privacy Policy</a>
+    <a href="../"><span class="nw">日本語</span></a>
+  </nav>
+
+  <h2 id="start">Getting started</h2>
+  <h3>What you need</h3>
+  <ul>
+    <li>A Mac running macOS 15 or later, with <a href="https://brew.sh/">Homebrew</a> installed</li>
+    <li><a href="https://tailscale.com/download">Tailscale</a>, installed on both your Mac and your iPhone and signed in with the same account. In the <a href="https://login.tailscale.com/admin/dns">DNS settings</a> of the Tailscale admin console, turn on MagicDNS and HTTPS Certificates.</li>
+    <li><a href="https://code.claude.com/docs">Claude Code</a>, installed on your Mac. To use Claude Code conversations on your iPhone, start it once in Terminal and sign in.</li>
+  </ul>
+  <h3>Steps</h3>
+  <ol>
+    <li>In Terminal on your Mac, run this command:
+      <pre><code>curl -fsSL https://raw.githubusercontent.com/kmczk/remote-code/main/install.sh | bash</code></pre>
+      It creates a folder named “RemoteCode” in your home folder, sets up the background services, sets up Tailscale (so that devices on the same account can connect to the server on your Mac), and changes Claude Code settings (automatic update settings and a hook).
+      <figure class="rc-shot"><a href="../img/step1-terminal.png"><img src="../img/step1-terminal.png" width="468" height="135" alt="The installation command pasted in Terminal (sample)"></a><figcaption>The command pasted in Terminal (sample). Press Return to start the installation. The installer’s messages are in Japanese.</figcaption></figure></li>
+    <li>At the end, it shows a QR code, your Mac’s Tailscale URL, and a pairing code. The same QR code also opens in a Preview window.
+      <figure class="rc-shot"><a href="../img/step2-terminal.png"><img src="../img/step2-terminal.png" width="468" height="715" alt="The end of the installation (sample), showing a QR code, the Tailscale URL, and a pairing code"></a><figcaption>The end of the installation (sample). Scan the QR code in the red frame with your iPhone. The navy frame shows the Tailscale URL and the pairing code to enter if you can’t scan the QR code.</figcaption></figure></li>
+    <li>Open Remote Code on your iPhone. On the screen for connecting to a Mac, tap the button to scan a QR code. If you haven’t added a Mac yet, this screen opens when you open the app. To add another Mac, open it from the Home tab.</li>
+    <li>Scan your Mac’s QR code with your iPhone’s camera.</li>
+    <li>When the app asks whether to connect to your Mac, tap the button to connect. After it connects, your Mac’s shell appears in the list.</li>
+  </ol>
+  <p>If you can’t scan the QR code, enter the Tailscale URL and the pairing code in the section for adding a Mac by URL, and tap the button to connect. The pairing code works once, within 24 hours after it is shown.</p>
+
+  <h2 id="purchase">Mac tab and notifications (<span class="nw">in-app</span> purchase)</h2>
+  <p>A one-time <span class="nw">in-app</span> purchase unlocks two features:</p>
+  <ul>
+    <li><b>Mac tab</b>: Shows your Mac’s screen on your iPhone. Tap to click and swipe to scroll.</li>
+    <li><b>Notifications</b>: Your Mac sends a notification to your iPhone, for example when a task finishes.</li>
+  </ul>
+  <p>To use the purchase on another iPhone or after reinstalling the app, restore your purchase from the Mac tab.</p>
+
+  <h2 id="permissions">Mac permissions (Mac tab)</h2>
+  <p>The Mac tab needs permissions for two helper programs that are installed on your Mac. When macOS shows a permission dialog during the installation, click “Open System Settings” and turn on the switch in the list.</p>
+  <ul>
+    <li><b>Remote Code Screen</b>: “Screen &amp; System Audio Recording”. If macOS then shows a dialog about “Remote Code Screen”, click “Allow”.</li>
+    <li><b>Remote Code Control</b>: “Accessibility”. On macOS 27, turn on Remote Code Control in the list that macOS opens from the dialog.</li>
+  </ul>
+  <p>The first time you use a shortcut such as Mission Control, macOS also asks for permission to control “System Events”. After the installation, macOS may show a notification about background items. It refers to the Remote Code background services.</p>
+
+  <h2 id="faq">FAQ</h2>
+  <dl>
+    <dt>My iPhone can’t connect to my Mac</dt>
+    <dd>Check that your Mac is on, and that Tailscale on your Mac and your iPhone is connected with the same account. Connection diagnostics on the app’s Home tab show whether the connection is broken on your Mac, Tailscale, or your iPhone. If Tailscale is the cause, the diagnostics show a button that opens the Tailscale app.</dd>
+    <dt>Notifications don’t arrive</dt>
+    <dd>Notifications require the “Mac tab and notifications” purchase. Also check that notifications for Remote Code are allowed in your iPhone’s Settings.</dd>
+    <dt>Claude Code conversations don’t appear</dt>
+    <dd>Each user signs in to Claude Code with their own Claude account. You can use the Terminal even on a Mac that is not signed in.</dd>
+    <dt>My Mac returned to the login screen</dt>
+    <dd>If the app’s Home tab shows the section for recovery from the login screen, you can keep using conversations and the Terminal while your Mac is at the login screen. The app shows a notice on the list, the Mac tab, and the Home tab. Tap the button in the notice to sign in again. To use this button, first save your Mac login password in the recovery section on the Home tab. The button to restart your Mac appears only on a Mac with automatic login turned on and FileVault turned off. Restarting ends any running work.</dd>
+    <dt>An attachment can’t be opened because it was deleted from my Mac</dt>
+    <dd>The server on your Mac automatically deletes attachments older than 90 days, and the oldest attachments once the total exceeds 2 GB. Attachments from the last 7 days are never deleted. Deleted attachments can’t be opened.</dd>
+    <dt>How do I uninstall Remote Code from my Mac?</dt>
+    <dd>In Terminal on your Mac, run <code>~/RemoteCode/uninstall.sh</code> to remove the background services and settings. To also delete the folder, run <code><span class="nw">~/RemoteCode/uninstall.sh</span> <span class="nw">--remove-folder</span></code>. Remove the items in the permission lists in System Settings.</dd>
+  </dl>
+
+  <h2 id="contact">Contact</h2>
+  <p>Email: <a href="mailto:7grantor.muffle@icloud.com">7grantor.muffle@icloud.com</a></p>
+
+  <footer class="rc-foot">
+    <p><a href="privacy/">Privacy Policy</a> · <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/">Terms of Use (Apple’s Standard EULA)</a></p>
+    <p>Provider: Kenji Mochizuki</p>
+    <p>Claude and Claude Code are trademarks of Anthropic. Remote Code is not a product of Anthropic.</p>
+  </footer>
+</main>
+</body>
+</html>

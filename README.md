@@ -3,14 +3,15 @@
 iPhone のアプリ「Remote Code」から、Mac で動いている Claude Code の会話・ターミナル・ファイルを操作するための、Mac 側のサーバです。
 
 - Mac と iPhone は Tailscale でつなぎます。サーバは Mac の中（127.0.0.1）だけで待ち受け、Tailscale の中だけに公開します
-- アプリからの要求は、つないだ端末ごとの合言葉ですべて照合します
+- アプリからの要求は、接続した端末ごとのアクセストークンですべて照合します
 
 ## 要る物
 
-- macOS の Mac（サーバを置く Mac。スリープしない設定がおすすめです）
+- macOS 15 以降の Mac（サーバを置く Mac。スリープしない設定がおすすめです。導入のスクリプトは、14 以前なら止まって案内します）
 - [Homebrew](https://brew.sh)
 - [Claude Code](https://code.claude.com/docs)（ターミナルで一度 `claude` を開いてログインしておく）
 - [Tailscale](https://tailscale.com/download)（Mac と iPhone の両方に入れ、同じアカウントでログイン）
+- Tailscale の管理画面の [DNS の設定](https://login.tailscale.com/admin/dns)で、MagicDNS と HTTPS Certificates を有効にしておく（iPhone から `https://<Mac の名前>.<tailnet>.ts.net` で届くのに要ります。導入のスクリプトは、無効なら止まって案内します）
 - iPhone の「Remote Code」アプリ
 
 ## 入れ方
@@ -21,7 +22,7 @@ iPhone のアプリ「Remote Code」から、Mac で動いている Claude Code 
 curl -fsSL https://raw.githubusercontent.com/kmczk/remote-code/main/install.sh | bash
 ```
 
-iPhone のアプリで「QR を読む」を押し、ターミナル（または開いた画像）の QR を読めば、つながります。QR の合言葉は 24 時間・1 回だけ使えます。別の端末をつなぐときは、アプリの設定の「別の端末をつなぐ」で新しい QR を出します。
+iPhone のアプリで「QR を読む」を押し、ターミナル（または開いた画像）の QR を読めば、つながります。QR のペアリングコードは 24 時間・1 回だけ使えます。別の端末をつなぐときは、アプリの設定の「別の端末をつなぐ」で新しい QR を出します。
 
 入れたときに、次を足します。
 
@@ -39,7 +40,3 @@ iPhone のアプリで「QR を読む」を押し、ターミナル（または�
 ~/RemoteCode/uninstall.sh                  # 常駐・Tailscale の公開・Claude Code の設定に足した物を外す
 ~/RemoteCode/uninstall.sh --remove-folder  # さらにフォルダも消す
 ```
-
-## 足せる物
-
-`extensions/` に Python のファイルを置くと、サーバに口（API）を足せます。書き方は [EXTENSIONS.md](EXTENSIONS.md)。

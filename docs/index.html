@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote Code サポート</title>
+<meta name="description" content="Remote Code（iPhone から自分の Mac のターミナルを使うアプリ）のはじめかた・よくある質問・お問い合わせ。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="ux-page">
+  <div class="rc-head"><h1><span class="nw">Remote Code サポート</span></h1></div>
+  <p class="ux-lead"><span class="nw">Remote Code は、</span><span class="nw">iPhone から</span><span class="nw">自分の</span> <span class="nw">Mac の</span><span class="nw">ターミナルを</span><span class="nw">使う</span><span class="nw">アプリです。</span><span class="nw">Mac で</span> <span class="nw">Claude Code を</span><span class="nw">使っていれば、</span><span class="nw">その</span><span class="nw">会話も</span> <span class="nw">iPhone の</span><span class="nw">画面に</span><span class="nw">合わせて</span><span class="nw">表示し、</span><span class="nw">選択肢に</span><span class="nw">回答できます。</span></p>
+  <nav class="rc-nav">
+    <a href="#start"><span class="nw">導入</span></a>
+    <a href="#purchase"><span class="nw">Mac タブと</span><span class="nw">通知</span></a>
+    <a href="#permissions"><span class="nw">Mac の</span><span class="nw">許可</span></a>
+    <a href="#faq"><span class="nw">よく</span><span class="nw">ある</span><span class="nw">質問</span></a>
+    <a href="#contact"><span class="nw">お問い合わせ</span></a>
+    <a href="privacy/"><span class="nw">プライバシーポリシー</span></a>
+    <a href="en/">English</a>
+  </nav>
+
+  <h2 id="start"><span class="nw">導入</span></h2>
+  <h3><span class="nw">必要な</span><span class="nw">もの</span></h3>
+  <ul>
+    <li><span class="nw">macOS 15 以降の</span> <span class="nw">Mac と、</span><span class="nw">Mac に</span><span class="nw">インストールした</span> <a href="https://brew.sh/ja/">Homebrew</a></li>
+    <li><a href="https://tailscale.com/download">Tailscale</a>（<span class="nw">Mac と</span> <span class="nw">iPhone の</span><span class="nw">両方に</span><span class="nw">インストールし、</span><span class="nw">同じ</span><span class="nw">アカウントで</span><span class="nw">ログインする。</span><span class="nw">Tailscale の</span><span class="nw">管理画面の</span> <a href="https://login.tailscale.com/admin/dns"><span class="nw">DNS の</span><span class="nw">設定</span></a><span class="nw">で、</span><span class="nw">MagicDNS と</span> HTTPS <span class="nw">Certificates を</span><span class="nw">有効に</span><span class="nw">しておく）</span></li>
+    <li><a href="https://code.claude.com/docs">Claude Code</a>（<span class="nw">Mac に</span><span class="nw">インストールしておく。</span><span class="nw">Claude Code の</span><span class="nw">会話を</span> <span class="nw">iPhone で</span><span class="nw">使う</span><span class="nw">ときは、</span><span class="nw">ターミナルで</span><span class="nw">一度</span><span class="nw">起動して</span><span class="nw">ログインする）</span></li>
+  </ul>
+  <h3><span class="nw">手順</span></h3>
+  <ol>
+    <li><span class="nw">Mac の</span><span class="nw">ターミナルで、</span><span class="nw">次の</span> <span class="nw">1 行を</span><span class="nw">実行します。</span>
+      <pre><code>curl -fsSL https://raw.githubusercontent.com/kmczk/remote-code/main/install.sh | bash</code></pre>
+      <span class="nw">ホームフォルダに</span><span class="nw">「RemoteCode」の</span><span class="nw">フォルダを</span><span class="nw">作成し、</span><span class="nw">常駐の</span><span class="nw">設定、</span><span class="nw">Tailscale の</span><span class="nw">設定</span><span class="nw">（同じ</span><span class="nw">アカウントの</span><span class="nw">端末から</span> <span class="nw">Mac の</span><span class="nw">サーバに</span><span class="nw">接続できるように</span><span class="nw">する</span><span class="nw">設定）、</span><span class="nw">Claude Code の</span><span class="nw">設定（</span><span class="nw">自動更新の</span><span class="nw">設定と</span><span class="nw">フック）の</span><span class="nw">変更まで</span><span class="nw">行います。</span>
+      <figure class="rc-shot"><a href="img/step1-terminal.png"><img src="img/step1-terminal.png" width="468" height="135" alt="ターミナルに導入のコマンドを貼り付けた画面（見本）"></a><figcaption><span class="nw">コマンドを</span><span class="nw">貼り付けた</span><span class="nw">画面</span><span class="nw">（見本）。</span><span class="nw">return キーを</span><span class="nw">押すと、</span><span class="nw">導入を</span><span class="nw">開始します。</span></figcaption></figure></li>
+    <li><span class="nw">最後に、</span><span class="nw">QR コードと、</span><span class="nw">Tailscale の</span> <span class="nw">URL・ペアリングコードを</span><span class="nw">表示します。</span><span class="nw">同じ</span> <span class="nw">QR コードを、</span><span class="nw">プレビューの</span><span class="nw">ウインドウでも</span><span class="nw">開きます。</span>
+      <figure class="rc-shot"><a href="img/step2-terminal.png"><img src="img/step2-terminal.png" width="468" height="715" alt="導入の最後の画面（見本）。QR コード、Tailscale の URL、ペアリングコードを表示した状態"></a><figcaption><span class="nw">導入の</span><span class="nw">最後の</span><span class="nw">画面</span><span class="nw">（見本）。</span><span class="nw">赤枠の</span> <span class="nw">QR コードを、</span><span class="nw">iPhone で</span><span class="nw">読み取ります。</span><span class="nw">紺の</span><span class="nw">枠は、</span><span class="nw">QR コードを</span><span class="nw">読み取れない</span><span class="nw">ときに</span><span class="nw">入力する</span> <span class="nw">Tailscale の</span> <span class="nw">URL と</span><span class="nw">ペアリングコードです。</span></figcaption></figure></li>
+    <li><span class="nw">iPhone で</span> <span class="nw">Remote Code を</span><span class="nw">開き、</span><span class="nw">「Mac とつなぐ」の</span><span class="nw">画面で</span><span class="nw">「QR を読む」を</span><span class="nw">タップします。</span><span class="nw">Mac が</span><span class="nw">まだ</span> <span class="nw">1 台も</span><span class="nw">無い</span><span class="nw">ときは、</span><span class="nw">アプリを</span><span class="nw">開くと</span><span class="nw">この</span><span class="nw">画面を</span><span class="nw">表示します。</span><span class="nw">2 台目からは、</span><span class="nw">ホームの</span><span class="nw">「Mac を追加する」で</span><span class="nw">開きます。</span></li>
+    <li><span class="nw">iPhone の</span><span class="nw">カメラで、</span><span class="nw">Mac の</span> <span class="nw">QR コードを</span><span class="nw">読み取ります。</span></li>
+    <li><span class="nw">「（</span><span class="nw">Mac の</span><span class="nw">名前）と</span><span class="nw">つなぎますか」と</span><span class="nw">表示したら、</span><span class="nw">「つなぐ」を</span><span class="nw">タップします。</span><span class="nw">接続すると、</span><span class="nw">一覧に</span> <span class="nw">Mac の</span><span class="nw">シェルを</span><span class="nw">表示します。</span></li>
+  </ol>
+  <p><span class="nw">QR コードを</span><span class="nw">読み取れない</span><span class="nw">ときは、</span><span class="nw">「Mac とつなぐ」の</span><span class="nw">画面の</span><span class="nw">「URL で追加する」に、</span><span class="nw">Tailscale の</span> <span class="nw">URL と</span><span class="nw">ペアリングコードを</span><span class="nw">入力し、</span><span class="nw">「つなぐ」を</span><span class="nw">タップします。</span><span class="nw">ペアリングコードは、</span><span class="nw">表示から</span> <span class="nw">24 時間の</span><span class="nw">うちに</span> <span class="nw">1 回だけ</span><span class="nw">使えます。</span></p>
+
+  <h2 id="purchase"><span class="nw">Mac タブと</span><span class="nw">通知</span><span class="nw">（App 内課金）</span></h2>
+  <p><span class="nw">買い切りの</span> <span class="nw">App 内課金で、</span><span class="nw">次の</span> <span class="nw">2 つが</span><span class="nw">使えます。</span></p>
+  <ul>
+    <li><b><span class="nw">Mac タブ</span></b>: <span class="nw">Mac の</span><span class="nw">画面を</span> <span class="nw">iPhone に</span><span class="nw">表示し、</span><span class="nw">タップで</span><span class="nw">クリック、</span><span class="nw">スワイプで</span><span class="nw">スクロールします。</span></li>
+    <li><b><span class="nw">通知</span></b>: <span class="nw">Mac での</span><span class="nw">作業が</span><span class="nw">完了した</span><span class="nw">ときなどに、</span><span class="nw">iPhone へ</span><span class="nw">通知を</span><span class="nw">送信します。</span></li>
+  </ul>
+  <p><span class="nw">別の</span> <span class="nw">iPhone で</span><span class="nw">使う</span><span class="nw">ときや、</span><span class="nw">アプリを</span><span class="nw">再インストールした</span><span class="nw">ときは、</span><span class="nw">Mac タブの</span><span class="nw">「購入を復元」を</span><span class="nw">タップします。</span></p>
+
+  <h2 id="permissions"><span class="nw">Mac の</span><span class="nw">許可（</span><span class="nw">Mac タブ）</span></h2>
+  <p><span class="nw">Mac タブには、</span><span class="nw">Mac に</span><span class="nw">インストールする</span> <span class="nw">2 つの</span><span class="nw">補助</span><span class="nw">プログラムへの</span><span class="nw">許可が</span><span class="nw">必要です。</span><span class="nw">導入の</span><span class="nw">途中で</span> <span class="nw">macOS が</span><span class="nw">許可の</span><span class="nw">ダイアログを</span><span class="nw">表示したら、</span><span class="nw">「システム設定を開く」を</span><span class="nw">クリックし、</span><span class="nw">一覧の</span><span class="nw">スイッチを</span><span class="nw">オンに</span><span class="nw">します。</span></p>
+  <ul>
+    <li><b><span class="nw">Remote Code 画面</span></b><span class="nw">: 「画面収録と</span><span class="nw">システムオーディオ録音」。</span><span class="nw">許可した</span><span class="nw">後に</span> <span class="nw">macOS が</span><span class="nw">「Remote Code Screen」の</span><span class="nw">ダイアログを</span><span class="nw">表示したら、</span><span class="nw">「許可」を</span><span class="nw">クリックします。</span></li>
+    <li><b><span class="nw">Remote Code 操作</span></b>: <span class="nw">「アクセシビリティ」</span><span class="nw">（macOS</span> <span class="nw">27 では</span><span class="nw">「デバイスの</span><span class="nw">制御と</span><span class="nw">データへの</span><span class="nw">アクセス」）。</span></li>
+  </ul>
+  <p><span class="nw">Mission Control などの</span><span class="nw">ショートカットを</span><span class="nw">初めて</span><span class="nw">使う</span><span class="nw">ときは、</span><span class="nw">macOS が</span><span class="nw">「System Events」を</span><span class="nw">操作する</span><span class="nw">許可の</span><span class="nw">ダイアログも</span><span class="nw">表示します。</span><span class="nw">導入の</span><span class="nw">後に</span><span class="nw">届く</span><span class="nw">「バックグラウンドで</span><span class="nw">実行できます」の</span><span class="nw">通知は、</span><span class="nw">Remote Code の</span><span class="nw">常駐に</span><span class="nw">ついての</span><span class="nw">通知です。</span></p>
+
+  <h2 id="faq"><span class="nw">よく</span><span class="nw">ある</span><span class="nw">質問</span></h2>
+  <dl>
+    <dt><span class="nw">iPhone から</span> <span class="nw">Mac に</span><span class="nw">接続できない</span></dt>
+    <dd><span class="nw">Mac が</span><span class="nw">起動しているか、</span><span class="nw">Mac と</span> <span class="nw">iPhone の</span> <span class="nw">Tailscale が</span><span class="nw">同じ</span><span class="nw">アカウントで</span><span class="nw">接続しているかを</span><span class="nw">確認してください。</span><span class="nw">アプリの</span><span class="nw">ホームの</span><span class="nw">「接続診断」で、</span><span class="nw">Mac・Tailscale・</span><span class="nw">iPhone の</span><span class="nw">どこで</span><span class="nw">切断しているかを</span><span class="nw">確認できます。</span><span class="nw">Tailscale の</span><span class="nw">接続が</span><span class="nw">原因の</span><span class="nw">ときは、</span><span class="nw">診断の</span><span class="nw">画面に</span><span class="nw">「Tailscale を</span><span class="nw">開く」を</span><span class="nw">表示します。</span></dd>
+    <dt><span class="nw">通知が</span><span class="nw">届かない</span></dt>
+    <dd><span class="nw">通知には</span><span class="nw">「Mac タブと通知」の</span><span class="nw">購入が</span><span class="nw">必要です。</span><span class="nw">iPhone の</span><span class="nw">設定で、</span><span class="nw">Remote Code の</span><span class="nw">通知を</span><span class="nw">許可しているかも</span><span class="nw">確認してください。</span></dd>
+    <dt><span class="nw">Claude Code の</span><span class="nw">会話を</span><span class="nw">表示できない</span></dt>
+    <dd><span class="nw">Claude Code は、</span><span class="nw">利用者が</span><span class="nw">自分の</span> <span class="nw">Claude の</span><span class="nw">アカウントで</span><span class="nw">ログインして</span><span class="nw">使います。</span><span class="nw">ログインしていない</span> <span class="nw">Mac でも、</span><span class="nw">ターミナルは</span><span class="nw">使えます。</span></dd>
+    <dt><span class="nw">Mac が</span><span class="nw">ログイン画面に</span><span class="nw">戻った</span></dt>
+    <dd><span class="nw">ホームに</span><span class="nw">「ログイン画面からの復旧」の</span><span class="nw">節が</span><span class="nw">ある</span> <span class="nw">Mac では、</span><span class="nw">ログイン画面の</span><span class="nw">間も</span><span class="nw">会話と</span><span class="nw">ターミナルを</span><span class="nw">使えます。</span><span class="nw">アプリの</span><span class="nw">一覧・</span>Mac <span class="nw">タブ・ホームに</span><span class="nw">「Mac が</span><span class="nw">ログイン画面に</span><span class="nw">戻っています」と</span><span class="nw">表示するので、</span><span class="nw">「ログインして復旧する」を</span><span class="nw">タップしてください。</span><span class="nw">この</span><span class="nw">ボタンを</span><span class="nw">使うには、</span><span class="nw">先に</span><span class="nw">ホームの</span><span class="nw">「ログイン画面からの復旧」で、</span><span class="nw">Mac の</span><span class="nw">ログインパスワードを</span><span class="nw">預けて</span><span class="nw">おきます。</span><span class="nw">「再起動して復旧する」は、</span><span class="nw">自動ログインを</span><span class="nw">設定し、</span><span class="nw">FileVault を</span><span class="nw">オフに</span><span class="nw">した</span> <span class="nw">Mac にだけ</span><span class="nw">表示します。</span><span class="nw">再起動すると、</span><span class="nw">実行中の</span><span class="nw">作業は</span><span class="nw">終了します。</span></dd>
+    <dt><span class="nw">添付を</span><span class="nw">開けない（</span><span class="nw">「この</span><span class="nw">添付は</span> <span class="nw">Mac から</span><span class="nw">消えています」）</span></dt>
+    <dd><span class="nw">Mac の</span><span class="nw">サーバは、</span><span class="nw">90 日を</span><span class="nw">過ぎた</span><span class="nw">添付と、</span><span class="nw">合計が</span> <span class="nw">2 GB を</span><span class="nw">超えた</span><span class="nw">分の</span><span class="nw">古い</span><span class="nw">添付を、</span><span class="nw">自動で</span><span class="nw">削除します。</span><span class="nw">7 日以内の</span><span class="nw">添付は</span><span class="nw">削除しません。</span><span class="nw">削除した</span><span class="nw">添付は</span><span class="nw">開けません。</span></dd>
+    <dt><span class="nw">Mac から</span><span class="nw">アンインストールしたい</span></dt>
+    <dd><span class="nw">Mac の</span><span class="nw">ターミナルで</span> <code>~/RemoteCode/uninstall.sh</code> を<span class="nw">実行すると、</span><span class="nw">常駐と</span><span class="nw">設定を</span><span class="nw">削除します。</span><span class="nw">フォルダも</span><span class="nw">削除する</span><span class="nw">ときは</span> <code><span class="nw">~/RemoteCode/uninstall.sh</span> <span class="nw">--remove-folder</span></code> を<span class="nw">実行します。</span><span class="nw">許可の</span><span class="nw">一覧の</span><span class="nw">項目は、</span><span class="nw">システム設定で</span><span class="nw">削除します。</span></dd>
+  </dl>
+
+  <h2 id="contact"><span class="nw">お問い合わせ</span></h2>
+  <p><span class="nw">メール:</span> <a href="mailto:7grantor.muffle@icloud.com">7grantor.muffle@icloud.com</a></p>
+
+  <footer class="rc-foot">
+    <p><a href="privacy/"><span class="nw">プライバシーポリシー</span></a> ・ <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"><span class="nw">利用規約</span><span class="nw">（Apple の</span><span class="nw">標準の</span><span class="nw">契約）</span></a></p>
+    <p><span class="nw">提供者: Kenji</span> Mochizuki</p>
+    <p><span class="nw">Claude と</span> <span class="nw">Claude Code は</span> <span class="nw">Anthropic の</span><span class="nw">商標です。</span><span class="nw">Remote Code は</span> <span class="nw">Anthropic の</span><span class="nw">製品ではありません。</span></p>
+  </footer>
+</main>
+</body>
+</html>

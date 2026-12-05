@@ -1,12 +1,12 @@
-"""合言葉（工程表 4-2「つなぎ方と合言葉」）。Tailscale 越しに届いた要求を、端末ごとの合言葉で照合する。
+"""ペアリングコードとアクセストークン（工程表 4-2）。Tailscale 越しに届いた要求を、端末ごとのアクセストークンで照合する。
 
 要点:
-  - 送り方: 見出し `Authorization: Bearer <合言葉>` か cookie `rc_auth`
+  - 送り方: 見出し `Authorization: Bearer <アクセストークン>` か cookie `rc_auth`
   - Mac の中の要求（127.0.0.1 から届き、Tailscale serve が付ける見出しが無い）は照合しない（フック・rc-progress・launchd の通知）
-  - サーバに置くのは合言葉の SHA-256 だけ（auth.json、git の外、権限 600）
-  - mode "open": 照合しない（今までの動き）。合言葉の無い要求を数え、ページを開いたブラウザには合言葉を cookie で渡す
-    mode "required": Tailscale 越しの要求はすべて合言葉が要る
-  - 合言葉の種類: device（アプリ）・web（ブラウザ）・pair（QR、24 時間・1 回きり）・fixed（手入力、審査のデモ）
+  - サーバに置くのはアクセストークン・ペアリングコードの SHA-256 だけ（auth.json、git の外、権限 600）
+  - mode "open": 照合しない（今までの動き）。アクセストークンの無い要求を数え、ページを開いたブラウザにはアクセストークンを cookie で渡す
+    mode "required": Tailscale 越しの要求はすべてアクセストークンが要る
+  - 種類: アクセストークンは device（アプリ）・web（ブラウザ）、ペアリングコードは pair（QR、24 時間・1 回きり）・fixed（手入力、審査のデモ）
 
 server.py（FastAPI の app）と term_relay.py（別のプロセス、読むだけ）の両方から使う。標準のモジュールだけで書く。
 auth.json は複数のプロセス（サーバ・ターミナルの中継・scripts/rc-auth）が触るので、書くときは毎回ロックを取って
@@ -32,15 +32,15 @@ MIN_API = 1              # 今も受け付ける一番古い口の世代
 COOKIE = "rc_auth"
 COOKIE_MAX_AGE = 400 * 24 * 3600
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-TYPABLE_LEN = 24         # 手で打つ合言葉（pair・fixed）の字数。base32 で 120 ビット
-PAIR_TTL = 24 * 3600     # QR の合言葉の期限
+TYPABLE_LEN = 24         # 手で打つペアリングコード（pair・fixed）の字数。base32 で 120 ビット
+PAIR_TTL = 24 * 3600     # QR のペアリングコードの期限
 FAIL_LIMIT = 20          # 同じ送り元からこの回数…
-FAIL_WINDOW = 600        # …この秒数の中で違う合言葉が続いたら
+FAIL_WINDOW = 600        # …この秒数の中で違うアクセストークン・ペアリングコードが続いたら
 BLOCK_SECS = 600         # この秒数は 429 で断る
 TOUCH_FLUSH = 300        # 端末の最後の時刻を書き出す間隔（秒）
-WEB_CAP = 20             # ブラウザの合言葉はこの数まで（古い物から外す）
-GRACE = 300              # 合言葉を新しくした後、古い物を使える秒（新しい物の返りを受け取れなかった時に、古い物でやり直せる）
-PAIR_RETRY = 120         # QR の合言葉を使った後、同じ端末（device_id）がやり直せる秒
+WEB_CAP = 20             # ブラウザのアクセストークンはこの数まで（古い物から外す）
+GRACE = 300              # アクセストークンを新しくした後、古い物を使える秒（新しい物の返りを受け取れなかった時に、古い物でやり直せる）
+PAIR_RETRY = 120         # QR のペアリングコードを使った後、同じ端末（device_id）がやり直せる秒
 KINDS = ("device", "web", "pair", "fixed")
 
 # 口（register）だけが FastAPI を使う。試験（test_auth.py）は標準のモジュールだけで動かすので、無ければ口を載せない。
@@ -58,12 +58,12 @@ try:
 except ImportError:
     HTTPException = Request = BaseModel = Enroll = Revoke = None
 
-# 合言葉なしで呼べる所（ページの部品と、つながる前の確かめ）
+# アクセストークンなしで呼べる所（ページの部品と、つながる前の確かめ）
 PUBLIC_EXACT = {"/api/hello", "/auth/login", "/manifest.json", "/icon.svg", "/theme.css", "/favicon.ico"}
 PUBLIC_PREFIX = ("/icon-",)
-# QR・手入力の合言葉（pair・fixed）で呼べる所
+# QR・手入力のペアリングコード（pair・fixed）で呼べる所
 PAIR_PATHS = {"/api/auth/enroll", "/api/auth/check", "/api/hello"}
-# open の間に、ブラウザの合言葉を cookie で渡すページ
+# open の間に、ブラウザのアクセストークンを cookie で渡すページ
 PAGE_PATHS = {"/", "/index.html"}
 
 _FORWARD = {b"x-forwarded-for", b"x-forwarded-host", b"x-forwarded-proto", b"forwarded", b"x-real-ip"}
@@ -74,7 +74,7 @@ def now_iso(ts: float | None = None) -> str:
     return datetime.datetime.fromtimestamp(ts if ts is not None else time.time()).astimezone().isoformat(timespec="seconds")
 
 
-# ---------- 合言葉の形 ----------
+# ---------- アクセストークン・ペアリングコードの形 ----------
 
 def normalize(key: str) -> str:
     """照合の前の直し。rcd_ で始まる物はそのまま。手で打つ物は大文字にし、ハイフン・空白を除き、O→0・I/L→1"""
@@ -98,7 +98,7 @@ def new_typable_key() -> str:
 
 
 def group(key: str) -> str:
-    """手で打つ合言葉を 4 字ずつハイフンでつなぐ（見せる時だけ）"""
+    """手で打つペアリングコードを 4 字ずつハイフンでつなぐ（見せる時だけ）"""
     k = normalize(key)
     return "-".join(k[i:i + 4] for i in range(0, len(k), 4))
 
@@ -116,13 +116,66 @@ def _headers(scope) -> dict[bytes, bytes]:
     return h
 
 
-def is_local(scope) -> bool:
-    """Mac の中から届いた要求か。Tailscale serve は X-Forwarded-For（送り元で置き換える）と Tailscale-* を付けて
-    127.0.0.1 に渡す（2026-12-01 に確かめた）ので、それらが 1 つでもあれば外から。無くて 127.0.0.1 なら中から"""
-    for k, _ in scope.get("headers") or []:
+def _hostport(raw: str, scheme: str) -> str:
+    """Host・Origin の「名前:番号」を小文字にし、番号が無ければ scheme の既定（http 80・https 443）を付ける"""
+    u = urllib.parse.urlsplit("//" + raw.strip())
+    try:
+        port = u.port
+    except ValueError:
+        return ""
+    host = (u.hostname or "").lower()
+    return f"{host}:{port or (443 if scheme == 'https' else 80)}" if host else ""
+
+
+def origin_mismatch(scope) -> str:
+    """Origin の見出しが付いていて、要求の Host（Tailscale serve を通ったときは X-Forwarded-Host も）と合わなければ、その Origin を返す。
+    合うか、Origin が無ければ空。別のサイトのページが、ブラウザに付いた cookie や Mac の中の扱いを使って口を呼ぶ道（CSRF・WebSocket の乗っ取り）を断つ。
+    Tailscale serve は Host を元のまま（<Mac>.<tailnet>.ts.net）渡し、X-Forwarded-Host にも同じ名前を付ける（2026-12-01 に確かめた）。
+    アプリ（URLSession）は Origin を付けず、アプリの中で開いたページは同じオリジンなので、どちらも通る（2026-12-05 提出前レビュー）"""
+    h = _headers(scope)
+    origin = h.get(b"origin", b"").decode("latin-1").strip()
+    if not origin:
+        return ""
+    u = urllib.parse.urlsplit(origin)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return origin or "null"
+    want = _hostport(origin.split("://", 1)[1], u.scheme)
+    have = {_hostport(h.get(k, b"").decode("latin-1"), u.scheme) for k in (b"host", b"x-forwarded-host") if h.get(k)}
+    return "" if want and want in have else origin
+
+
+def rebinding(scope) -> bool:
+    """転送の見出しが無い（Tailscale serve を通っていない）のに、Host が 127.0.0.1・localhost でない要求か。サーバは 127.0.0.1 でしか待ち受けず、
+    Tailscale serve は必ず転送の見出しを付けるので、これは名前を 127.0.0.1 に向け直したページ（DNS リバインディング）から。
+    照合しない設定（open）でも断る（2026-12-05 提出前レビュー）"""
+    host = ""
+    for k, v in scope.get("headers") or []:
         k = k.lower()
         if k in _FORWARD or k.startswith(b"tailscale-"):
             return False
+        if k == b"host":
+            host = v.decode("latin-1")
+    return bool(host) and _hostport(host, "http").rsplit(":", 1)[0].strip("[]") not in _LOOPBACK
+
+
+def is_local(scope) -> bool:
+    """Mac の中から届いた要求か。Tailscale serve は X-Forwarded-For（送り元で置き換える）と Tailscale-* を付けて
+    127.0.0.1 に渡す（2026-12-01 に確かめた）ので、それらが 1 つでもあれば外から。
+    127.0.0.1 から届いても、ブラウザが出した要求（Origin が付く・Sec-Fetch-Site が none 以外）と、Host が 127.0.0.1・localhost でない要求
+    （名前を 127.0.0.1 に向け直した DNS リバインディング）は中からと見なさない。Mac のブラウザで開いた別のサイトのページが、アクセストークンなしで
+    口（ターミナルの中継の WebSocket・/api/term/send・画面ロックの解除など）を呼べた（2026-12-05 提出前レビュー）。Mac の中のスクリプト
+    （curl・フック・常駐）はこれらの見出しを付けないので、今までどおり中から"""
+    host = ""
+    for k, v in scope.get("headers") or []:
+        k = k.lower()
+        if k in _FORWARD or k.startswith(b"tailscale-") or k == b"origin":
+            return False
+        if k == b"sec-fetch-site" and v.strip().lower() != b"none":
+            return False
+        if k == b"host":
+            host = v.decode("latin-1")
+    if host and _hostport(host, "http").rsplit(":", 1)[0].strip("[]") not in _LOOPBACK:
+        return False
     client = scope.get("client")
     return bool(client) and client[0] in _LOOPBACK
 
@@ -137,7 +190,7 @@ def client_ip(scope) -> str:
 
 
 def presented_key(scope) -> str:
-    """要求に付いた合言葉（見出しが先、無ければ cookie）"""
+    """要求に付いたアクセストークンかペアリングコード（見出しが先、無ければ cookie）"""
     h = _headers(scope)
     a = h.get(b"authorization", b"").decode("latin-1").strip()
     if a[:7].lower() == "bearer ":
@@ -216,7 +269,7 @@ class Store:
         return self._data.get("mode", "open")
 
     def lookup(self, key: str) -> dict | None:
-        """合言葉に当たる項目（期限切れの pair は無い物とする）"""
+        """アクセストークン・ペアリングコードに当たる項目（期限切れの pair は無い物とする）"""
         if not key or len(key) > 200:
             return None
         self._reload()
@@ -268,7 +321,7 @@ class Store:
 
     def ensure(self, mode: str = "open", origin: str = "existing") -> bool:
         """auth.json が無ければ作る（作ったら True）。
-        origin: "existing"（サーバが起動の時に作った = 合言葉の仕組みより前から使っている Mac。open で始まる）か
+        origin: "existing"（サーバが起動の時に作った = アクセストークンの仕組みより前から使っている Mac。open で始まる）か
                 "install"（導入のスクリプトが作った。required で始まる）。使える機能の既定がこれで変わる（server.py の _features）"""
         if self.exists or self.readonly:
             return False
@@ -292,7 +345,7 @@ class Store:
 
     def issue(self, kind: str, label: str = "", device_id: str = "", via: dict | None = None,
               app: str = "", ip: str = "", ttl: int | None = None) -> tuple[str, dict]:
-        """合言葉を作る。返すのは（合言葉、項目）。合言葉そのものは置かない"""
+        """アクセストークンかペアリングコードを作る。返すのは（値、項目）。値そのものは置かない"""
         if kind not in KINDS:
             raise ValueError(kind)
         key = new_device_key() if kind in ("device", "web") else new_typable_key()
@@ -308,7 +361,7 @@ class Store:
             entry["expires_at"] = now_iso(now + ttl)
 
         def retire(k: dict) -> None:
-            # すぐには消さない。新しい合言葉の返りを受け取れなかった時に、古い物でやり直せるよう GRACE 秒残す
+            # すぐには消さない。新しいアクセストークンの返りを受け取れなかった時に、古い物でやり直せるよう GRACE 秒残す
             k["expires_ts"] = min(k.get("expires_ts") or now + GRACE, now + GRACE)
             k["expires_at"] = now_iso(k["expires_ts"])
             k["retired"] = True
@@ -318,20 +371,20 @@ class Store:
             if via:
                 cur = next((k for k in keys if k.get("id") == via.get("id")), None)
                 if via.get("kind") == "pair":
-                    # QR の合言葉は 1 回きり。使った端末（device_id）だけが PAIR_RETRY 秒の間やり直せる
+                    # QR のペアリングコードは 1 回きり。使った端末（device_id）だけが PAIR_RETRY 秒の間やり直せる
                     who = device_id[:80] if device_id else entry["id"]
                     if cur is None or (cur.get("used_by") and cur["used_by"] != who):
-                        raise PermissionError("この QR の合言葉はもう使われました")
+                        raise PermissionError("この QR のペアリングコードは使用済みです")
                     if not cur.get("used_by"):
                         cur["used_by"] = who
                         cur["expires_ts"] = min(cur.get("expires_ts") or now + PAIR_RETRY, now + PAIR_RETRY)
                         cur["expires_at"] = now_iso(cur["expires_ts"])
                 elif cur is not None and via.get("kind") == kind and not cur.get("retired"):
-                    retire(cur)   # 同じ種類の合言葉で呼んだ = 合言葉を新しくする（端末の合言葉で enroll など）
+                    retire(cur)   # 同じ種類のアクセストークンで呼んだ = アクセストークンを新しくする（端末のアクセストークンで enroll など）
             if device_id and kind == "device":
                 for k in keys:
                     if k.get("kind") == "device" and k.get("device_id") == device_id[:80] and not k.get("retired"):
-                        retire(k)   # 入れ直し・つなぎ直しで、同じ端末の前の合言葉を外す
+                        retire(k)   # 再インストール・再接続で、同じ端末の前のアクセストークンを外す
             if kind == "web":
                 webs = sorted((k for k in keys if k.get("kind") == "web"),
                               key=lambda k: k.get("last_seen") or k.get("created_at") or "")
@@ -389,10 +442,10 @@ class Store:
         if len(q) >= FAIL_LIMIT:
             self._blocked[ip] = now + BLOCK_SECS
             q.clear()
-            print(f"[auth] {ip} から違う合言葉が続いたので {BLOCK_SECS} 秒断ります", flush=True)
+            print(f"[auth] {ip} から違うアクセストークンかペアリングコードが続いたので {BLOCK_SECS} 秒断ります", flush=True)
 
     def note_unauth(self, scope, path: str) -> None:
-        """open の間に、合言葉の付いていない要求を送り元・バージョンごとに数える（required に切り替えてよいかの判断に使う）"""
+        """open の間に、アクセストークンの付いていない要求を送り元・バージョンごとに数える（required に切り替えてよいかの判断に使う）"""
         k = (client_ip(scope), user_agent(scope)[:60], app_version(scope))
         now = time.time()
         r = self.unauth.get(k)
@@ -400,7 +453,7 @@ class Store:
             if len(self.unauth) > 200:
                 self.unauth.pop(min(self.unauth, key=lambda x: self.unauth[x]["last"]))
             r = self.unauth[k] = {"count": 0, "first": now, "last": 0.0, "paths": []}
-            print(f"[auth] 合言葉なしの要求: ip={k[0]} app={k[2] or '-'} ua={k[1]!r} path={path}", flush=True)
+            print(f"[auth] アクセストークンの付いていない要求: ip={k[0]} app={k[2] or '-'} ua={k[1]!r} path={path}", flush=True)
         r["count"] += 1
         r["last"] = now
         if path not in r["paths"] and len(r["paths"]) < 8:
@@ -419,6 +472,13 @@ def decide(store: Store, scope, pages=PAGE_PATHS) -> dict:
     """要求を通すか。返す dict: ok（通す）・status・code・detail・entry・local・set_cookie（open の間のブラウザ）"""
     path = scope.get("path", "")
     ctx = {"ok": True, "local": False, "entry": None, "kind": "", "id": ""}
+    if rebinding(scope):
+        return {**ctx, "ok": False, "status": 421, "code": "auth_host",
+                "detail": "この名前では受け付けません"}
+    bad_origin = origin_mismatch(scope)
+    if bad_origin:
+        return {**ctx, "ok": False, "status": 403, "code": "auth_origin",
+                "detail": "別のサイトからの要求は受け付けません"}
     local = is_local(scope) and store.trust_local
     if path in PUBLIC_EXACT or path.startswith(PUBLIC_PREFIX):
         ctx["public"] = True
@@ -437,13 +497,13 @@ def decide(store: Store, scope, pages=PAGE_PATHS) -> dict:
     mode = store.mode
     key = presented_key(scope)
     e = store.lookup(key) if key else None
-    # 失敗の数えと 429 は required の時だけ。正しい合言葉の要求は止めない（同じ送り元に古い cookie のブラウザがあっても、
-    # アプリの要求は通す）。open の間は照合しないので、古い合言葉を持つアプリも止めない
+    # 失敗の数えと 429 は required の時だけ。正しいアクセストークンの要求は止めない（同じ送り元に古い cookie のブラウザがあっても、
+    # アプリの要求は通す）。open の間は照合しないので、古いアクセストークンを持つアプリも止めない
     if e is None and mode == "required":
         left = store.blocked(ip)
         if left:
             return {**ctx, "ok": False, "status": 429, "code": "auth_rate_limited", "retry_after": left,
-                    "detail": "違う合言葉が続いたので、しばらく受け付けません"}
+                    "detail": "違うアクセストークンかペアリングコードが続いたので、しばらく受け付けません"}
         if key:
             store.failed(ip)
     if e is not None:
@@ -452,7 +512,7 @@ def decide(store: Store, scope, pages=PAGE_PATHS) -> dict:
                 store.note_unauth(scope, path)
                 return ctx
             return {**ctx, "ok": False, "status": 403, "code": "auth_pair_only",
-                    "detail": "この合言葉は、つなぐ時にだけ使えます。アプリでつなぎ直してください"}
+                    "detail": "このペアリングコードは、接続するときにだけ使えます。アプリで接続し直してください"}
         store.touch(e, app_version(scope), ip)
         ctx.update(entry=e, kind=e["kind"], id=e["id"])
         return ctx
@@ -463,7 +523,7 @@ def decide(store: Store, scope, pages=PAGE_PATHS) -> dict:
             ctx["set_cookie"] = True
         return ctx
     status_code = "auth_invalid" if key else "auth_missing"
-    detail = "合言葉が違います" if key else "合言葉が要ります"
+    detail = "アクセストークンかペアリングコードが違います" if key else "アクセストークンが要ります"
     return {**ctx, "ok": False, "status": 401, "code": status_code, "detail": detail}
 
 
@@ -486,7 +546,7 @@ class AuthMiddleware:
     def __init__(self, app, store: Store, pages=PAGE_PATHS):
         self.app = app
         self.store = store
-        self.pages = pages   # open の間に、ブラウザの合言葉を cookie で渡すページ（ブラウザ用の画面が無ければ空）
+        self.pages = pages   # open の間に、ブラウザのアクセストークンを cookie で渡すページ（ブラウザ用の画面が無ければ空）
 
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket"):
@@ -496,12 +556,12 @@ class AuthMiddleware:
         if ctx["ok"]:
             if not ctx.get("set_cookie"):
                 return await self.app(scope, receive, send)
-            # open の間に合言葉なしでページを開いたブラウザへ、ブラウザの合言葉を cookie で渡す（dist-api.md 4 章の 3）
+            # open の間にアクセストークンなしでページを開いたブラウザへ、ブラウザのアクセストークンを cookie で渡す（dist-api.md 4 章の 3）
             try:
                 key, entry = self.store.issue("web", label=user_agent(scope)[:60], ip=client_ip(scope))
-                print(f"[auth] ブラウザに合言葉を渡しました {entry['id']} ({entry['label']})", flush=True)
+                print(f"[auth] ブラウザにアクセストークンを渡しました {entry['id']} ({entry['label']})", flush=True)
             except Exception as e:
-                print(f"[auth] ブラウザの合言葉を作れませんでした: {e!r}", flush=True)
+                print(f"[auth] ブラウザのアクセストークンを作れませんでした: {e!r}", flush=True)
                 return await self.app(scope, receive, send)
 
             async def send_with_cookie(msg):
@@ -548,7 +608,9 @@ def public_url(config: dict) -> str:
         if not b or not Path(b).exists():
             continue
         try:
-            r = subprocess.run([b, "status", "--json"], capture_output=True, text=True, timeout=10)
+            # App の本体は TERM が無いと GUI を起こそうとして何も返さない（launchd から起動したサーバ。scripts/netdiag.py の TS_CLI）
+            r = subprocess.run([b, "status", "--json"], capture_output=True, text=True, timeout=10,
+                               env={**os.environ, "TERM": os.environ.get("TERM") or "dumb"})
             name = (json.loads(r.stdout).get("Self") or {}).get("DNSName", "").rstrip(".")
             if name:
                 return "https://" + name
@@ -580,7 +642,7 @@ h1{{font-size:20px}}p{{line-height:1.6}}input{{width:100%;box-sizing:border-box;
 border:1px solid #bbb;border-radius:8px;letter-spacing:.3px}}button{{margin-top:16px;width:100%;padding:12px;font-size:17px;
 border:0;border-radius:8px;background:{accent};color:#fff}}.err{{color:#d33}}</style></head><body>
 <h1>Remote Code にログイン</h1>
-<p>アプリの「設定」→「別の端末をつなぐ」に出る 24 字の合言葉を入れてください。</p>
+<p>アプリの「設定」→「別の端末をつなぐ」に出る 24 字のペアリングコードを入れてください。</p>
 {error}
 <form method="post" action="/auth/login"><input type="hidden" name="next" value="{next}">
 <input name="key" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"
@@ -589,7 +651,7 @@ border:0;border-radius:8px;background:{accent};color:#fff}}.err{{color:#d33}}</s
 
 
 def register(app, store: Store, config: dict, features=None, accent: str = "#2f6fed") -> None:
-    """合言葉の口を載せる（dist-api.md 3 章）。features は /api/features の中身を返す関数"""
+    """アクセストークンとペアリングコードの口を載せる（dist-api.md 3 章）。features は /api/features の中身を返す関数"""
     from fastapi.responses import HTMLResponse, RedirectResponse
     import html as htmllib
 
@@ -612,13 +674,13 @@ def register(app, store: Store, config: dict, features=None, accent: str = "#2f6
         c = ctx_of(request)
         e = c.get("entry")
         if not e and not c.get("local") and store.mode != "open":
-            raise HTTPException(401, "合言葉が要ります")
+            raise HTTPException(401, "ペアリングコードが要ります")
         try:
             key, entry = store.issue("device", label=req.label or "iPhone", device_id=req.device_id, via=e,
                                      app=app_version(request.scope), ip=client_ip(request.scope))
         except PermissionError as err:
             raise HTTPException(401, str(err))
-        print(f"[auth] 端末の合言葉を出しました {entry['id']} ({entry['label']}) 元={c.get('kind') or 'なし'}", flush=True)
+        print(f"[auth] 端末のアクセストークンを出しました {entry['id']} ({entry['label']}) 元={c.get('kind') or 'なし'}", flush=True)
         return {"key": key, "id": entry["id"], "label": entry["label"], "auth": store.mode}
 
     def _need_device(request: Request) -> dict:
@@ -654,7 +716,7 @@ def register(app, store: Store, config: dict, features=None, accent: str = "#2f6
 
     @app.get("/api/auth/status")
     def auth_status(request: Request):
-        """required に切り替えてよいかを見る（Mac の中からだけ）。合言葉なしの要求の送り元・バージョン・数"""
+        """required に切り替えてよいかを見る（Mac の中からだけ）。アクセストークンの付いていない要求の送り元・バージョン・数"""
         if not ctx_of(request).get("local"):
             raise HTTPException(403, "Mac の中からだけ")
         return {"mode": store.mode, "file": str(store.path), "devices": store.devices(),
@@ -675,15 +737,15 @@ def register(app, store: Store, config: dict, features=None, accent: str = "#2f6
                                                   next=htmllib.escape(nxt)), status_code=429)
         e = store.lookup((form.get("key") or [""])[0])
         if e and e["kind"] not in ("pair", "fixed"):
-            e = None   # ここで受けるのは手で打つ合言葉（QR・手入力）だけ
+            e = None   # ここで受けるのは手で打つペアリングコード（QR・手入力）だけ
         if not e:
             store.failed(ip)
-            return HTMLResponse(LOGIN_PAGE.format(accent=accent, error='<p class="err">合言葉が違います。</p>', next=htmllib.escape(nxt)),
+            return HTMLResponse(LOGIN_PAGE.format(accent=accent, error='<p class="err">ペアリングコードが違います。</p>', next=htmllib.escape(nxt)),
                                 status_code=401, headers={"Cache-Control": "no-store"})
         try:
             key, entry = store.issue("web", label=user_agent(request.scope)[:60], via=e, ip=ip)
         except PermissionError:
-            return HTMLResponse(LOGIN_PAGE.format(accent=accent, error='<p class="err">この合言葉はもう使われました。</p>',
+            return HTMLResponse(LOGIN_PAGE.format(accent=accent, error='<p class="err">このペアリングコードは使用済みです。</p>',
                                                   next=htmllib.escape(nxt)), status_code=401)
         r = RedirectResponse(nxt, status_code=303)
         r.headers.append("set-cookie", cookie_header(key).decode())

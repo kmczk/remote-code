@@ -33,7 +33,7 @@ PY
 # 同時に 2 つ動かさない
 if ! mkdir "$LOCK" 2>/dev/null; then
   if [ -n "$(find "$LOCK" -mmin +15 2>/dev/null)" ]; then rm -rf "$LOCK"; mkdir "$LOCK" || exit 1
-  else echo "更新が動いています"; exit 75; fi
+  else echo "更新を実行中です"; exit 75; fi
 fi
 trap 'rm -rf "$LOCK"' EXIT
 
@@ -69,8 +69,8 @@ sys.exit(0 if d.get('server', {}).get('commit') == sys.argv[1] and d.get('featur
 }
 tests_ok() {
   local f
-  for f in server.py rc_auth.py apns.py cards.py pages.py builtin/*.py; do /usr/bin/python3 -m py_compile "$f" || return 1; done
-  for f in test_auth.py test_suggest.py test_apns_relay.py test_mactab.py test_cards.py test_pages.py; do
+  for f in server.py rc_auth.py rc_log.py apns.py cards.py pages.py builtin/*.py; do /usr/bin/python3 -m py_compile "$f" || return 1; done
+  for f in test_auth.py test_suggest.py test_apns_relay.py test_mactab.py test_cards.py test_pages.py test_rc_log.py test_netdiag.py; do
     [ -f "$f" ] && { /usr/bin/python3 "$f" >/dev/null 2>&1 || { log "テストが落ちる: $f"; return 1; }; }
   done
   return 0

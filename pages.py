@@ -39,7 +39,7 @@ def _hidden(parts) -> bool:
 
 
 def choose_dir(home: Path, raw: str) -> Path:
-    """アプリから選んだ資料のフォルダを確かめる。家のフォルダの下の、あって隠しでないフォルダだけ。合わなければ ValueError"""
+    """アプリから選んだ資料のフォルダを確認する。ホームフォルダの下の、あって隠しでないフォルダだけ。合わなければ ValueError"""
     home = Path(home).resolve()
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError("フォルダを指定してください")

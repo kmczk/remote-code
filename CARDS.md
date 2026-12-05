@@ -75,6 +75,7 @@ iPhone でチェックを付けると、カードの `items` の `checked` が�
 {"label": "LINE で送る", "action": "open", "url": "https://line.me/R/msg/text/?…"}
 {"label": "残りを頼む", "action": "ask", "text": "チェックの付いていない項目を進めて"}
 {"label": "Mac で送る", "action": "run", "command": "line-send"}
+{"label": "sample-app を開く", "action": "session", "session": "sample-app"}
 ```
 
 | action | 押したときの動き |
@@ -82,6 +83,7 @@ iPhone でチェックを付けると、カードの `items` の `checked` が�
 | `open` | iPhone で `url` を開く（https・http・mailto・sms・tel・line） |
 | `ask` | その会話の Claude Code に `text` を送る（2000 字まで） |
 | `run` | Mac で、登録したコマンド `command` を動かし、出力を iPhone に出す |
+| `session` | 同じ Mac の別のセッション（tmux のセッションの名前 `session`。英数・-・_ の 32 字まで）を、通知を押したときと同じように開く。その名前のセッションが無ければ、開かずに知らせを出す |
 
 `label` は 20 字まで。
 

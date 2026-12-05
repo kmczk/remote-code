@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote Code Privacy Policy</title>
+<meta name="description" content="What information Remote Code handles, where it is stored, and how to delete it.">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<main class="ux-page">
+  <div class="rc-head"><h1>Remote Code Privacy Policy</h1></div>
+  <p class="rc-meta">Last updated: December 5, 2026 · Provider: Kenji Mochizuki</p>
+  <nav class="rc-nav">
+    <a href="../">Support</a>
+    <a href="#basics">Basics</a>
+    <a href="#relay">Notification relay</a>
+    <a href="#local">Information stored on your devices</a>
+    <a href="#iphone">iPhone permissions and sharing</a>
+    <a href="#passwords">Mac login password</a>
+    <a href="#services">Other services</a>
+    <a href="#contact">Contact</a>
+    <a href="../../privacy/"><span class="nw">日本語</span></a>
+  </nav>
+
+  <h2 id="basics">Basics</h2>
+  <p>Remote Code communicates directly between your iPhone and your Mac. Terminal text, Claude Code conversations, your Mac’s screen, and files travel from your Mac to your iPhone and never reach the provider. Text you type on your iPhone and your answers to Claude Code’s questions are sent only to your Mac.</p>
+  <ul>
+    <li>There is no account registration. The provider does not collect your name or email address.</li>
+    <li>The app contains no ads and no analytics tools that collect usage data.</li>
+    <li>The provider does not track you across other companies’ apps or websites.</li>
+  </ul>
+  <p>The only information the provider receives is the information handled by the notification relay described below, and the usage statistics and crash reports that Apple provides when you choose to share them (see Apple under “Other services”).</p>
+
+  <h2 id="relay">Information handled by the notification relay</h2>
+  <p>If you purchase “Mac tab and notifications” and use notifications, a relay server operated by the provider (on Cloudflare) is used to send notifications from your Mac to your iPhone.</p>
+  <h3>Information the app sends to the relay</h3>
+  <ul>
+    <li>Your device token for notifications (a number that Apple issues for each pair of device and app) and the notification environment (production or test)</li>
+    <li>An identifier for each Mac (a number generated at each installation). From this identifier and the device token, the relay generates a key that your Mac uses to send notifications, and returns it to your iPhone. The key is stored in your iPhone’s Keychain and on your Mac. The relay does not store the identifier or the key itself; it uses a value computed from the key (<span class="nw">SHA-256</span>) as the name of the record.</li>
+    <li>Your App Store purchase record (signed by Apple; used to verify the purchase)</li>
+  </ul>
+  <h3>Information the relay stores</h3>
+  <ul>
+    <li>Your device token for notifications and the notification environment (production or test)</li>
+    <li>The original transaction ID (a number Apple assigns to each purchase), the product ID, and the purchase environment (production or test)</li>
+    <li>The registration time</li>
+    <li>The name of the record (the value computed from the key above)</li>
+  </ul>
+  <p>This information is used only to send notifications from your Mac to your iPhone. The provider does not provide it to any third party other than Cloudflare, where it is stored.</p>
+  <h3>Notification content</h3>
+  <p>Notifications sent by your Mac contain the following information. The relay only forwards notifications to the Apple Push Notification service (APNs); it does not store notification content or write it to logs.</p>
+  <ul>
+    <li>The conversation title and the conversation name</li>
+    <li>For notifications about a finished task or a pending choice: the beginning of Claude Code’s last message (up to 600 characters)</li>
+    <li>For approval requests: the line of the command or file that needs permission (up to 160 characters)</li>
+    <li>The name of your Mac and the address of the Mac that your iPhone connects to (its Tailscale name)</li>
+  </ul>
+  <h3>IP addresses</h3>
+  <p>The relay does not store IP addresses. Cloudflare uses IP addresses to count the number of registrations against a limit.</p>
+  <h3>When the relay deletes its record</h3>
+  <ul>
+    <li>When you remove the Mac from the list in the app</li>
+    <li>When you open the app after turning off notifications in your iPhone’s Settings</li>
+    <li>When the app checks your purchase record after a refund or cancellation</li>
+    <li>When your Mac next tries to send a notification after you delete the app</li>
+    <li>When 180 days pass without you opening the app and without any notification from your Mac</li>
+  </ul>
+  <p>To delete the record right away, remove the Mac from the list in the app. Because the relay does not link records to names or email addresses, the provider cannot identify an individual user’s record.</p>
+
+  <h2 id="local">Information stored on your devices</h2>
+  <ul>
+    <li><b>iPhone</b>: The app stores on your iPhone the server addresses, an access token for each Mac, the app settings, drafts you have not sent yet, the notification relay key, crash records not yet sent to your Mac (up to 20), and temporary files for attachments and sharing. When you switch to another Mac, the app deletes the records of recent operations collected until then. Access tokens and the relay key are stored in your iPhone’s Keychain and are not synced to iCloud.</li>
+    <li><b>Mac</b>: The following information is stored in the “RemoteCode” folder on your Mac. Of this, only the information listed under “Information handled by the notification relay” is sent to the relay. Nothing is sent to the provider.
+      <ul>
+        <li>Settings, and values computed from pairing codes and access tokens (<span class="nw">SHA-256</span>; the codes and tokens themselves are not stored). For each access token, the app version, the IP address it connected from, and the last time it was used are also recorded.</li>
+        <li>Notification registrations: device tokens for notifications, iPhone names, Mac names and addresses, registration times, and relay keys.</li>
+        <li>An identifier for each Mac (a number generated at each installation).</li>
+        <li>Conversation attachments, conversation names and folders, unread status, cards, page values, pages published as documents, and registered commands. Attachments older than 90 days, and the oldest attachments once the total exceeds 2 GB, are deleted. Attachments from the last 7 days are never deleted.</li>
+        <li>Remote Code activity logs. They may include the type and time of operations, the beginning of notification text, swipe paths, the source of requests without an access token (IP address and browser type), and the last lines of the Terminal screen at the moment text is sent (up to 3 lines). Each log has a size limit (at most 10 MB per log), and the oldest entries over the limit are deleted.</li>
+        <li>Crash records from the app (recent operations and crash diagnostics). The iPhone app sends them only to the Mac it was connected to when the record was made. The newest 100 records are kept.</li>
+      </ul>
+    </li>
+  </ul>
+  <p>During installation, a Remote Code hook is added to your Claude Code settings (<code>~/.claude/settings.json</code>). The hook saves Claude Code’s questions and choices in <code>~/.claude/state/ask-pending</code> and deletes those older than 1 day. When the settings are changed, a backup of the previous settings is saved in the same folder.</p>
+  <p>When you uninstall Remote Code with <code>~/RemoteCode/uninstall.sh</code>, the hook is removed from your Claude Code settings and the saved questions are deleted. To delete the information on your Mac including the folder, run <code><span class="nw">~/RemoteCode/uninstall.sh</span> <span class="nw">--remove-folder</span></code>. The settings backups are not deleted; delete them yourself if you don’t need them.</p>
+
+  <h2 id="iphone">iPhone permissions and sharing</h2>
+  <ul>
+    <li><b>Camera</b>: Used to scan your Mac’s QR code and to take photos to attach. Photos you take are sent only to your Mac.</li>
+    <li><b>Local network</b>: Used when you connect to a Mac on the same network by its IP address or <code>.local</code> name. It is not used when you connect by the Tailscale name.</li>
+    <li><b>Adding to Photos</b>: Used when you choose to save an image from a conversation to your photo library.</li>
+    <li><b>Sharing</b>: Sharing options, such as sharing to LINE, open the app you choose with the text filled in, only when you tap them.</li>
+  </ul>
+
+  <h2 id="passwords">Mac login password (recovery from the login screen)</h2>
+  <p>The app can help your Mac recover when it returns to the login screen. To use this feature, you enter your Mac login password in the app. Entering it is your choice.</p>
+  <ul>
+    <li><b>Purpose</b>: Used only to type it into your Mac’s login screen when your Mac has returned to the login screen and you tap the button in the app to sign in again. When you save the password, your Mac checks that it is correct. The option to restart your Mac uses your Mac’s automatic login and does not use this password.</li>
+    <li><b>Where it is sent</b>: Sent directly to your Mac over Tailscale’s encrypted connection. It is never sent to the provider, the notification relay, or any other third party. It is not stored in the iPhone app.</li>
+    <li><b>Where it is stored</b>: In a file on your Mac that only the administrator (root) can read. You can delete it from the app at any time. Uninstalling Remote Code from your Mac also deletes this file.</li>
+  </ul>
+
+  <h2 id="services">Other services</h2>
+  <p>Remote Code works together with the following services. Information handled by each service is subject to that service’s privacy policy.</p>
+  <ul>
+    <li><b>Tailscale</b>: Used for communication between your iPhone and your Mac. <a href="https://tailscale.com/privacy-policy">Tailscale Privacy Policy</a></li>
+    <li><b>Claude Code (Anthropic)</b>: You use it with your own Claude account. <a href="https://www.anthropic.com/legal/privacy">Anthropic Privacy Policy</a></li>
+    <li><b>GitHub</b>: Used to distribute the Mac server software and to publish this page. Your Mac connects to GitHub to check for updates during installation and every 30 minutes while it is running. <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub Privacy Statement</a></li>
+    <li><b>Cloudflare</b>: Hosts the notification relay server and stores its records. <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare Privacy Policy</a></li>
+    <li><b>Apple</b>: Used for in-app purchases and notifications (APNs). If “Share With App Developers” is turned on under “Analytics &amp; Improvements” in your iPhone’s Settings, Apple provides aggregated usage statistics and crash reports to the provider. <a href="https://www.apple.com/legal/privacy/">Apple Privacy Policy</a></li>
+  </ul>
+
+  <h2 id="changes">Changes to this policy</h2>
+  <p>When the provider changes this policy, the provider updates this page and its “Last updated” date. If the Japanese and English versions differ, the Japanese version prevails.</p>
+
+  <h2 id="contact">Contact</h2>
+  <p>Email: <a href="mailto:7grantor.muffle@icloud.com">7grantor.muffle@icloud.com</a></p>
+
+  <footer class="rc-foot">
+    <p><a href="../">Support</a> · <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/">Terms of Use (Apple’s Standard EULA)</a></p>
+    <p>Provider: Kenji Mochizuki</p>
+  </footer>
+</main>
+</body>
+</html>

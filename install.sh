@@ -4,7 +4,7 @@
 #   リポジトリを置いた後:  ./install.sh
 #   置く所から:            curl -fsSL https://raw.githubusercontent.com/kmczk/remote-code/main/install.sh | bash
 #
-# 流れ: 確かめ → 置く → 合言葉 → 常駐（サーバ・ターミナル）→ Mac タブの補助プログラム → Claude Code の設定 → Tailscale → QR
+# 流れ: 確認 → 置く → アクセストークン → 常駐（サーバ・ターミナル）→ Mac タブの補助プログラム → Claude Code の設定 → Tailscale → QR
 # 外すときは ./uninstall.sh
 set -u
 
@@ -20,7 +20,16 @@ warn() { printf '\033[33m!\033[0m %s\n' "$1"; }
 fail() { printf '\033[31m✗\033[0m %s\n' "$1"; exit 1; }
 step() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 
-echo "== Remote Code を入れます =="
+# curl … | bash のときは、取ってきた install.sh を exec でもう一度流す。見出しは最初の回だけ出す
+[ -n "${RC_INSTALL_REEXEC:-}" ] || echo "== Remote Code を入れます =="
+
+# 対応する macOS は 15 以降（2026-12-05 決定。Homebrew の Apple Silicon の Tier 1 が 15・26・27 のため。サポートのページの「必要なもの」と同じ値）。
+# 古い Mac では、取ってくる前に止める
+RC_MACOS_MIN=15
+[ "$(uname)" = "Darwin" ] || fail "Mac で動かしてください"
+MACOS_VER="$(sw_vers -productVersion 2>/dev/null || true)"
+[ "${MACOS_VER%%.*}" -ge "$RC_MACOS_MIN" ] 2>/dev/null \
+  || fail "macOS $RC_MACOS_MIN 以降が要ります（この Mac は macOS ${MACOS_VER:-不明}）。システム設定の「一般」→「ソフトウェアアップデート」で更新してから、もう一度実行してください"
 
 # ---------- 0. 置き場（curl で流したときは clone してから、そのスクリプトで続ける） ----------
 SELF_DIR=""
@@ -33,17 +42,17 @@ if [ -z "$SELF_DIR" ] || [ ! -f "$SELF_DIR/server.py" ]; then
   if [ -d "$DIR/.git" ]; then
     git -C "$DIR" pull --ff-only --quiet || fail "$DIR の更新に失敗しました"
   else
-    [ -e "$DIR" ] && fail "$DIR がもうあります（Remote Code のフォルダではありません）。RC_DIR=別の場所 で入れ直してください"
+    [ -e "$DIR" ] && fail "$DIR がもうあります（Remote Code のフォルダではありません）。RC_DIR=別の場所 を付けて、もう一度実行してください"
     git clone --quiet "$REPO_URL" "$DIR" || fail "$REPO_URL の取得に失敗しました"
   fi
-  exec /bin/bash "$DIR/install.sh"
+  RC_INSTALL_REEXEC=1 exec /bin/bash "$DIR/install.sh"
 fi
 DIR="$SELF_DIR"
 ok "置き場: $DIR"
 
 # ---------- 1. 確かめ ----------
-step "1. 要る物の確かめ"
-[ "$(uname)" = "Darwin" ] || fail "Mac で動かしてください"
+step "1. 要る物の確認"
+ok "macOS $MACOS_VER"
 BREW="$(command -v brew || ls /opt/homebrew/bin/brew /usr/local/bin/brew 2>/dev/null | head -1)"
 [ -n "$BREW" ] || fail "Homebrew が要ります → https://brew.sh の 1 行を流してから、もう一度 ./install.sh"
 eval "$("$BREW" shellenv)"
@@ -73,7 +82,24 @@ if [ "$NO_TS" != 1 ]; then
   TAILSCALE="$(command -v tailscale || ls /Applications/Tailscale.app/Contents/MacOS/Tailscale 2>/dev/null)"
   [ -n "$TAILSCALE" ] || fail "Tailscale が要ります → https://tailscale.com/download/mac（App Store から入れた物でも可）。入れてログインしてから、もう一度 ./install.sh"
   "$TAILSCALE" status >/dev/null 2>&1 || fail "Tailscale にログインしていません。メニューバーの Tailscale からログインしてから、もう一度 ./install.sh"
-  ok "Tailscale"
+  # iPhone から https://<Mac>.<tailnet>.ts.net で届くには、tailnet の MagicDNS と HTTPS 証明書が要る。新しい tailnet は HTTPS が既定で切れていて、
+  # その状態で tailscale serve を流すと、有効にする案内を出して待ったまま止まる（2026-12-05 提出前レビュー）。常駐を入れる前に見て、案内して止める
+  TS_NEED=$("$TAILSCALE" status --json 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    print("Tailscale の状態を読めません"); sys.exit()
+s = d.get("Self") or {}
+if d.get("BackendState") != "Running":
+    print("Tailscale が接続していません（メニューバーの Tailscale で接続してください）")
+elif not (d.get("CurrentTailnet") or {}).get("MagicDNSEnabled"):
+    print("tailnet の MagicDNS が切れています")
+elif "https" not in (s.get("Capabilities") or []) and "https" not in (s.get("CapMap") or {}) and not d.get("CertDomains"):
+    print("tailnet の HTTPS 証明書（HTTPS Certificates）が有効になっていません")
+')
+  [ -z "$TS_NEED" ] || fail "$TS_NEED。Tailscale の管理画面の DNS の設定（https://login.tailscale.com/admin/dns）で MagicDNS と HTTPS Certificates を有効にしてから、もう一度 ./install.sh"
+  ok "Tailscale（MagicDNS・HTTPS 証明書）"
 else
   warn "Tailscale を使いません（RC_NO_TAILSCALE=1）。iPhone から届く道は別に用意してください"
 fi
@@ -106,9 +132,9 @@ PORT=$(/usr/bin/python3 -c "import json;print(json.load(open('$DIR/config.json')
 RELAY_PORT=$(/usr/bin/python3 -c "import json;print(json.load(open('$DIR/config.json')).get('term_relay_port',7690))")
 chmod +x "$DIR"/scripts/*.sh 2>/dev/null
 
-# ---------- 3. 合言葉 ----------
-/usr/bin/python3 "$DIR/scripts/rc-auth.py" init --mode required >/dev/null || fail "合言葉の置き場を作れませんでした"
-ok "合言葉（アプリからの要求はすべて照合します）"
+# ---------- 3. アクセストークン ----------
+/usr/bin/python3 "$DIR/scripts/rc-auth.py" init --mode required >/dev/null || fail "アクセストークンの置き場を作れませんでした"
+ok "アクセストークン（アプリからの要求はすべて照合します）"
 
 # ---------- 4. 常駐 ----------
 step "3. 常駐（サーバとターミナル）"
@@ -161,12 +187,9 @@ ok "サーバ（127.0.0.1:${PORT}）とターミナル（127.0.0.1:${RELAY_PORT}
 # 画面を取る「Remote Code 画面」と、キー・マウスを打つ「Remote Code 操作」。Developer ID で署名・公証した物を helpers/ から起こす。
 # 許可（画面収録・アクセシビリティ）はこの 2 つにだけ付ける（サーバ本体には付けない）。Mac タブはアプリで買った人だけ使える
 step "4. Mac タブ（画面と操作）"
-OS_MAJOR=$(sw_vers -productVersion | cut -d. -f1)
 CEXE="$DIR/helpers/Remote Code Control.app/Contents/MacOS/RemoteCodeControl"
 SEXE="$DIR/helpers/Remote Code Screen.app/Contents/MacOS/RemoteCodeScreen"
-if [ "$OS_MAJOR" -lt 14 ]; then
-  warn "macOS $(sw_vers -productVersion) では Mac タブを使えません（macOS 14 以降）。ほかの機能はこのまま使えます"
-elif [ ! -x "$CEXE" ] || [ ! -x "$SEXE" ]; then
+if [ ! -x "$CEXE" ] || [ ! -x "$SEXE" ]; then
   warn "Mac タブの補助プログラムが見つかりません（$DIR/helpers）。Mac タブは使えません"
 else
   mkdir -p "$DIR/mactab"
@@ -211,7 +234,7 @@ if [ "$NO_TS" = 1 ]; then
   cat <<EOF
 
 サーバは http://127.0.0.1:$PORT 、ターミナルは http://127.0.0.1:$RELAY_PORT で動いています（Mac の中だけ）。
-iPhone から届く道（/ をサーバ、/term をターミナルへ）と、手で入れる合言葉（python3 "$DIR/scripts/rc-auth.py" fixed）は別に用意してください。
+iPhone から届く道（/ をサーバ、/term をターミナルへ）と、アプリの「URL で追加する」で使うペアリングコード（python3 "$DIR/scripts/rc-auth.py" fixed）は別に用意してください。
 
 == 入れ終わりました ==
 EOF
@@ -233,15 +256,18 @@ for host in (d.get("Web") or {}).values():
             print(f"{path} → {h['Proxy']}")
 PY
 )
-[ -z "$CONFLICT" ] || fail "Tailscale serve の $CONFLICT がもう使われています。外してよいか確かめてから、もう一度 ./install.sh"
-"$TAILSCALE" serve --bg "http://127.0.0.1:$PORT" >/dev/null || fail "tailscale serve に失敗しました"
-"$TAILSCALE" serve --bg --set-path /term "http://127.0.0.1:$RELAY_PORT" >/dev/null || fail "tailscale serve /term に失敗しました"
+[ -z "$CONFLICT" ] || fail "Tailscale serve の $CONFLICT がもう使われています。外してよいか確認してから、もう一度 ./install.sh"
+# 出力は捨てずに持っておく。HTTPS が切れているときの案内（有効にする URL）は標準出力に出て、終了コード 0 で終わることもある。60 秒で切る
+ts_serve() { /usr/bin/perl -e 'alarm 60; exec @ARGV' "$TAILSCALE" serve --bg "$@" 2>&1; }
+SERVE_OUT=$(ts_serve "http://127.0.0.1:$PORT") || fail "tailscale serve に失敗しました: $SERVE_OUT"
+case "$SERVE_OUT" in *login.tailscale.com*|*"enable"*|*"Enable"*) fail "Tailscale の serve を使う前に、tailnet の設定が要ります: $SERVE_OUT" ;; esac
+SERVE_OUT=$(ts_serve --set-path /term "http://127.0.0.1:$RELAY_PORT") || fail "tailscale serve /term に失敗しました: $SERVE_OUT"
 URL=$("$TAILSCALE" status --json | /usr/bin/python3 -c "import json,sys;print('https://'+json.load(sys.stdin)['Self']['DNSName'].rstrip('.'))")
 ok "Tailscale の中だけに公開: $URL"
 
 # ---------- 7. 確かめ ----------
 code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$URL/api/hello")
-[ "$code" = "200" ] && ok "Tailscale 越しに届きます" || warn "Tailscale 越しの確かめが $code でした（少し待ってからアプリでつないでみてください）"
+[ "$code" = "200" ] && ok "Tailscale 越しに届きます" || warn "Tailscale 越しの確認が $code でした（少し待ってからアプリでつないでみてください）"
 
 # ---------- 8. QR ----------
 step "7. iPhone のアプリでつなぐ"
@@ -254,10 +280,10 @@ EXP=$(echo "$PAIR" | /usr/bin/python3 -c "import json,sys;print(json.load(sys.st
 cat <<EOF
 
 iPhone で Remote Code のアプリを開き、「QR を読む」でこの QR を読んでください。
-読めないときは、アプリの「手で入れる」に次の 2 つを入れます。
-  接続先: $URL
-  合言葉: $KEY
-この QR と合言葉は $EXP まで、1 回だけ使えます。もう一度出すには:
+読めないときは、アプリの「URL で追加する」に次の 2 つを入れます。
+  Tailscale の URL: $URL
+  ペアリングコード: $KEY
+この QR とペアリングコードは $EXP まで、1 回だけ使えます。もう一度出すには:
   python3 "$DIR/scripts/rc-auth.py" pair
 
 == 入れ終わりました ==

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""合言葉（rc_auth.py）を Mac の中から操作する。サーバの再起動は要らない（サーバは auth.json の変更を読み直す）。
+"""ペアリングコードとアクセストークン（rc_auth.py）を Mac の中から操作する。サーバの再起動は要らない（サーバは auth.json の変更を読み直す）。
 
-  python3 scripts/rc-auth.py status              # mode・合言葉の一覧・合言葉なしの要求（サーバが動いていれば）
+  python3 scripts/rc-auth.py status              # mode・アクセストークンの一覧・アクセストークンの付いていない要求（サーバが動いていれば）
   python3 scripts/rc-auth.py init                # 導入のスクリプト用: auth.json を required・origin install で作る（あれば何もしない）
   python3 scripts/rc-auth.py mode required       # 照合を始める（open に戻すのも同じ）
   python3 scripts/rc-auth.py pair                # 別の端末をつなぐ QR（24 時間・1 回きり）を出す
-  python3 scripts/rc-auth.py fixed --label 審査   # 手入力の合言葉（何回でも使える。審査のデモ用）を出す
-  python3 scripts/rc-auth.py revoke d_3f9a1c     # 合言葉を外す
+  python3 scripts/rc-auth.py fixed --label 審査   # 手入力のペアリングコード（何回でも使える。審査のデモ用）を出す
+  python3 scripts/rc-auth.py revoke d_3f9a1c     # アクセストークン・ペアリングコードを外す
 
-合言葉そのものは、作った時に 1 回だけ出す（auth.json にはハッシュだけを置く）。
+ペアリングコード・アクセストークンそのものは、作った時に 1 回だけ出す（auth.json にはハッシュだけを置く）。
 """
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def _show_qr(payload: str) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Remote Code の合言葉")
+    ap = argparse.ArgumentParser(description="Remote Code のペアリングコードとアクセストークン")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     i = sub.add_parser("init")
@@ -74,10 +74,10 @@ def main() -> int:
             print(f"  {d['id']:10} {d['kind']:7} {d['label'][:30]:30} app={d['app'] or '-':14} 最後={d['last_seen'] or '-'}"
                   + (f" 期限={d['expires_at']}" if d.get("expires_at") else ""))
         if st is None:
-            print("サーバに聞けませんでした（合言葉なしの要求の数はサーバが動いている時だけ出ます）")
+            print("サーバに聞けませんでした（アクセストークンの付いていない要求の数はサーバが起動している時だけ出ます）")
         else:
             un = st.get("unauth_24h") or []
-            print(f"合言葉なしの要求（24 時間）: {len(un)} 種類")
+            print(f"アクセストークンの付いていない要求（24 時間）: {len(un)} 種類")
             for u in un:
                 print(f"  {u['ip']:16} app={u['app'] or '-':14} {u['count']:5} 回 最後={u['last']} ua={u['ua'][:40]!r}")
         return 0
@@ -102,13 +102,13 @@ def main() -> int:
             return 0
         _show_qr(payload)
         print(f"接続先: {url or '（Tailscale の名前が取れません）'}")
-        print(f"合言葉: {rc_auth.group(key)}（{entry['expires_at']} まで・1 回きり）")
+        print(f"ペアリングコード: {rc_auth.group(key)}（{entry['expires_at']} まで・1 回きり）")
         print(payload)
         return 0
     if a.cmd == "fixed":
         store.ensure("open")
         key, entry = store.issue("fixed", label=a.label)
-        print(f"合言葉: {rc_auth.group(key)}（id {entry['id']}。外すときは revoke {entry['id']}）")
+        print(f"ペアリングコード: {rc_auth.group(key)}（id {entry['id']}。外すときは revoke {entry['id']}）")
         return 0
     if a.cmd == "revoke":
         print("外しました" if store.revoke(a.id) else "その id はありません")

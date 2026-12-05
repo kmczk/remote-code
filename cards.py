@@ -15,7 +15,8 @@ from pathlib import Path
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 KINDS = ("progress", "checklist", "list", "links")
-ACTIONS = ("open", "ask", "run")
+ACTIONS = ("open", "ask", "run", "session")
+SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")   # tmux のセッションの名前（server.py の SESSION_RE と同じ）
 OPEN_SCHEMES = ("https:", "http:", "mailto:", "sms:", "tel:", "line:")
 MAX_CARDS = 20
 MAX_CARD_BYTES = 16 * 1024
@@ -59,6 +60,13 @@ def _button(b, i: int) -> dict:
         out["url"] = url
     elif action == "ask":
         out["text"] = _text(b.get("text"), f"{where}.text", MAX_ASK)
+    elif action == "session":
+        # 同じ Mac の別のセッションを、通知を押したときと同じ道でアプリに開く（home の会話が要件を
+        # プロジェクトのセッションに渡したとき、渡した先を開くボタン）。その名前のセッションが無ければ、アプリは開かずに知らせを出す
+        name = b.get("session")
+        if not isinstance(name, str) or not SESSION_RE.match(name):
+            raise CardError(f"{where}.session は会話（tmux のセッション）の名前。英数・-・_ の 32 字まで")
+        out["session"] = name
     else:
         cmd = b.get("command")
         if not isinstance(cmd, str) or not NAME_RE.match(cmd):
@@ -68,7 +76,7 @@ def _button(b, i: int) -> dict:
 
 
 def validate(card) -> dict:
-    """置くカードの形を確かめ、決まった欄だけの形にして返す。合わなければ CardError"""
+    """置くカードの形を確認し、決まった欄だけの形にして返す。合わなければ CardError"""
     if not isinstance(card, dict):
         raise CardError("card は {…} の形で書く")
     if len(json.dumps(card, ensure_ascii=False).encode()) > MAX_CARD_BYTES:

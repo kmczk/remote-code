@@ -37,6 +37,7 @@ import errno
 import fcntl
 import json
 import logging
+import logging.handlers
 import os
 import select
 import signal
@@ -87,7 +88,8 @@ log = logging.getLogger("term_relay")
 def _setup_log(path: Path | None) -> None:
     if log.handlers or path is None:
         return
-    h = logging.FileHandler(path, encoding="utf-8")
+    # 1MB で term-relay.log.1 に回す（2 つで 2MB まで。使う人の Mac で際限なく増やさない）
+    h = logging.handlers.RotatingFileHandler(path, maxBytes=1024 * 1024, backupCount=1, encoding="utf-8")
     h.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
     log.addHandler(h)
     log.setLevel(logging.INFO)
@@ -488,7 +490,7 @@ if __name__ == "__main__":
     ap.add_argument("--log", default=str(DEFAULT_LOG))
     ap.add_argument("--command", nargs="+", help="起こすコマンド（既定は bash scripts/term-attach.sh）")
     ap.add_argument("--auth", default=str(APP_DIR / "auth.json"),
-                    help="合言葉の置き場（rc_auth.py。server.py と同じ auth.json を読むだけ）。空なら照合しない（試験用）")
+                    help="アクセストークンの置き場（rc_auth.py。server.py と同じ auth.json を読むだけ）。空なら照合しない（試験用）")
     ap.add_argument("--ping", type=float, default=5.0,
                     help="ping の間隔と返事待ちの秒（既定 5＋5。黙って消えた相手を約 10 秒で片付ける。ttyd とほぼ同じ。"
                          "uvicorn の既定のままだと 20＋20 で約 40 秒）")
@@ -496,7 +498,7 @@ if __name__ == "__main__":
     app = FastAPI(title="term_relay")
     app.include_router(create_router(a.prefix, a.command, Path(a.log)))
     if a.auth:
-        # Tailscale 越しの要求は、サーバと同じ合言葉で照合する（工程表 4-2）。書くのはサーバだけで、ここは読むだけ
+        # Tailscale 越しの要求は、サーバと同じアクセストークンで照合する（工程表 4-2）。書くのはサーバだけで、ここは読むだけ
         import sys
         sys.path.insert(0, str(APP_DIR))
         import rc_auth

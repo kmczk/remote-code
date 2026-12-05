@@ -2,7 +2,7 @@
 #   GET /api/ext/session-uploads?session=<tmux名>  → {"uploads": [{"name","path","at"}]}（新しい順、同じパスは 1 回）
 # アプリは会話ログの末尾 80 件しか受け取らないので、長い会話では古い添付が「送った添付」から消えた
 # 本人の発言（type=user）の「- 名前: /…/uploads/…」の行を全部読む。
-# ファイルの大きさと更新時刻が変わらなければ前回の結果を返す。（もとは拡張。アプリが使うので builtin としてリポジトリに入れた）
+# ファイルの大きさと更新時刻が変わらなければ前回の結果を返す。消えた添付（90 日より古い物など）は出さない。（もとは拡張。アプリが使うので builtin としてリポジトリに入れた）
 import json, re, sys, threading
 from pathlib import Path
 
@@ -56,11 +56,12 @@ def register(app, config):
         key = str(jsonl)
         with _lock:
             hit = _cache.get(key)
-            if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
-                return {"uploads": hit[2]}
-        items = _scan(jsonl)
-        with _lock:
-            if len(_cache) >= 32:
-                _cache.clear()
-            _cache[key] = (st.st_size, st.st_mtime_ns, items)
-        return {"uploads": items}
+            hit = hit[2] if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns else None
+        if hit is None:
+            hit = _scan(jsonl)
+            with _lock:
+                if len(_cache) >= 32:
+                    _cache.clear()
+                _cache[key] = (st.st_size, st.st_mtime_ns, hit)
+        # 期限・上限で消した添付（rc_log.prune_uploads）は一覧に出さない
+        return {"uploads": [x for x in hit if Path(x["path"]).is_file()]}

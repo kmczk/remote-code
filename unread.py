@@ -55,6 +55,6 @@ def mark_viewed(path: Path, session: str) -> bool:
 
 
 def count(d: dict, live: set[str] | None) -> tuple[int, list[str]]:
-    """未読の数と名前。live（いま動いている会話の名前）が None なら絞らない"""
+    """未読の数と名前。live（いま実行中の会話の名前）が None なら絞らない"""
     names = sorted(n for n in d if live is None or n in live)
     return len(names), names

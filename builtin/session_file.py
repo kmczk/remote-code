@@ -31,4 +31,4 @@ def register(app, config):
             raise HTTPException(404, "ファイルがありません")
         if p.stat().st_size > 20 * 1024 * 1024:
             raise HTTPException(400, "20MBを超えるファイルは開けません")
-        return FileResponse(p, filename=p.name) if dl else FileResponse(p)
+        return srv._user_file_response(p, dl)   # HTML・SVG は sandbox でオリジンを切り離す（server.py の _user_file_headers）

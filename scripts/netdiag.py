@@ -33,13 +33,16 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 LOGDIR = BASE / "netlog"
 KEEP_DAYS = 14
-# Tailscale の CLI。App の本体を launchd の素の環境から直接呼ぶと「The Tailscale GUI failed to start」で何も返さないが、
-# Homebrew の入口（同じ本体を sh から exec する）なら返る（2026-11-14 に確かめた）。入口が無ければ本体
+# Tailscale の CLI。Homebrew の入口があればそれ、無ければ App の本体。本体は環境変数 TERM が無いと GUI を起こそうとして
+# 「The Tailscale GUI failed to start: …（Tailscale.CLIError error 3.）」だけを返す。launchd から起動したサーバと記録（netlog）には
+# TERM が無く、開発に使っている Mac では 2026-11-27 から Tailscale を 1 回も読めていなかった（
+# netlog と同じ設定の一時的な launchd のジョブで、TERM=dumb を付けると 0.1 秒で返るのを確かめた）。呼ぶときは _ts_env() を渡す
 TS_CLI = next((x for x in ("/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale") if os.path.exists(x)),
               "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
 TMUX = next((x for x in ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux") if os.path.exists(x)), "tmux")   # サーバの launchd の PATH に無いため
 PING_EVERY = 300   # 記録（30 秒ごと）の中で iPhone に ping を打つ間隔。通信が無い間だけ打つ（電池のため 30 秒ごとには打たない）
 PING_STATE = BASE / "netlog" / ".ping"   # 最後に ping を打った時刻
+MIN_BAD_ROWS = 2   # 30 秒ごとの記録で 2 回続けて悪いときだけ切断に数える（1 回だけの時間切れは数えない。2026-12-04 の 13:21 の 1 行が 24 時間出続けた）
 HANDSHAKE_STALE = 180   # iPhone との最後の握手がこれより古ければ「道が無い」とみなす（WireGuard は通信中 2 分ごとに握手し直す）
 
 
@@ -50,9 +53,14 @@ def _cfg() -> dict:
         return {}
 
 
-def _run(cmd: list[str], timeout: float = 6) -> str:
+def _ts_env() -> dict:
+    """Tailscale の CLI に渡す環境。TERM が無ければ dumb を足す（TS_CLI の説明）"""
+    return {**os.environ, "TERM": os.environ.get("TERM") or "dumb"}
+
+
+def _run(cmd: list[str], timeout: float = 6, env: dict | None = None) -> str:
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
         return r.stdout
     except Exception:
         return ""
@@ -85,7 +93,7 @@ def _parse_ts(s: str) -> float | None:
 
 def _ping(name: str) -> tuple[bool, int | None]:
     """tailscale ping を 2 回まで。1 回でも返事があれば (True, ミリ秒)"""
-    out = _run([TS_CLI, "ping", "--c", "2", "--timeout", "4s", name], 12)
+    out = _run([TS_CLI, "ping", "--c", "2", "--timeout", "4s", name], 12, env=_ts_env())
     for l in out.splitlines():
         if l.startswith("pong from"):
             try:
@@ -108,10 +116,11 @@ def probe(ping: str = "always") -> dict:
     now = time.time()
     p: dict = {"ts": _dt.datetime.now().isoformat(timespec="seconds")}
     # 1. Wi-Fi・経路
-    p["ip"] = _run(["ipconfig", "getifaddr", "en0"], 3).strip()
     route = _run(["route", "-n", "get", "default"], 3)
     p["gw"] = next((l.split()[-1] for l in route.splitlines() if "gateway:" in l), "")
     p["if"] = next((l.split()[-1] for l in route.splitlines() if "interface:" in l), "")
+    # アドレスは既定の経路の口から読む（Mac mini は Wi-Fi が en1 で、en0 だけを見ると空だった。2026-12-04）
+    p["ip"] = _run(["ipconfig", "getifaddr", p["if"] or "en0"], 3).strip()
     p["gw_ok"] = bool(p["gw"]) and " 0.0% packet loss" in _run(["ping", "-c", "1", "-t", "2", p["gw"]], 4) if p["gw"] else False
     # 2. インターネットと名前の引き
     p["net_ok"], p["net_ms"], p["net_err"] = _http("https://www.apple.com/library/test/success.html")
@@ -122,7 +131,7 @@ def probe(ping: str = "always") -> dict:
         p["dns_ok"] = False
     # 3. Tailscale
     try:
-        st = json.loads(_run([TS_CLI, "status", "--json"], 6) or "{}")
+        st = json.loads(_run([TS_CLI, "status", "--json"], 6, env=_ts_env()) or "{}")
     except Exception:
         st = {}
     p["ts_state"] = st.get("BackendState", "")
@@ -206,7 +215,8 @@ def _lines(since: float) -> list[dict]:
 
 def outages(hours: float = 24) -> list[dict]:
     """直近の切断。Mac がインターネットに届かなかった間・Mac が Tailscale から外れた間・iPhone が Tailscale に未接続だった間・
-    iPhone が ping に応答しなかった間（Tailscale の表示はオンライン）"""
+    iPhone が ping に応答しなかった間（Tailscale の表示はオンライン）。どれも MIN_BAD_ROWS 回続いたときだけ数える。
+    ongoing は、まだ続いている切断（to が None）。アプリは続いている物と、直った物（解消済み）を分けて出す"""
     rows = _lines(time.time() - hours * 3600)
     res = []
     for key, label, bad in (
@@ -214,15 +224,16 @@ def outages(hours: float = 24) -> list[dict]:
         ("tailscale", "Mac が Tailscale から外れている", lambda d: bool(d.get("ts_state")) and not d.get("ts_online")),   # 状態が読めなかった行（ts_state が空）は数えない
         ("phone", "iPhone が Tailscale に未接続", lambda d: bool(d.get("phone")) and not d.get("phone_online")),
     ):
-        start = last = None
+        start, n = None, 0
         for d in rows:
             if bad(d):
                 start = start or d["_t"]
-                last = d["_t"]
+                n += 1
             elif start:
-                res.append({"what": label, "key": key, "from": start, "to": d["_t"]})
-                start = None
-        if start:
+                if n >= MIN_BAD_ROWS:
+                    res.append({"what": label, "key": key, "from": start, "to": d["_t"]})
+                start, n = None, 0
+        if start and n >= MIN_BAD_ROWS:
             res.append({"what": label, "key": key, "from": start, "to": None})
     # iPhone が応答なし: ping が 2 回続けて無応答なら、1 回目の時刻から切断に数える（1 回だけの無応答は数えない）。
     # 終わりは、ping の応答・新しい握手・表示がオフライン（上の「未接続」の側で数える）のどれかを見た行
@@ -230,7 +241,7 @@ def outages(hours: float = 24) -> list[dict]:
     fails = 0
     for d in rows:
         age = d.get("phone_hs_age")
-        if d.get("phone_ping_ok") is False and d.get("phone_online"):
+        if d.get("phone_ping_ok") is False and d.get("phone_online"):   # ping は 5 分おきなので、2 回続けてで数える（MIN_BAD_ROWS と同じ数）
             fails += 1
             start = start or d["_t"]
         elif d.get("phone_ping_ok") or (age is not None and age < HANDSHAKE_STALE) or not d.get("phone_online"):
@@ -241,6 +252,7 @@ def outages(hours: float = 24) -> list[dict]:
     if start and fails >= 2:
         res.append({"what": "iPhone が応答なし（Tailscale の表示はオンライン）", "key": "phone_dead", "from": start, "to": None})
     for o in res:
+        o["ongoing"] = o["to"] is None
         o["minutes"] = round(((o["to"] or time.time()) - o["from"]) / 60, 1)
         o["from_s"] = _dt.datetime.fromtimestamp(o["from"]).strftime("%m/%d %H:%M")
         o["to_s"] = _dt.datetime.fromtimestamp(o["to"]).strftime("%H:%M") if o["to"] else "続いている"

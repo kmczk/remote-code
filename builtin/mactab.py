@@ -1,6 +1,6 @@
 # builtin/mactab.py — Remote Code の Mac タブ（iOS アプリ）の画面と入力の口。もとは拡張（extensions/mactab.py）。
 # 配る Mac にも入れるので builtin に移した（工程表 4-11）。注入と画面の取り込みは補助プログラム（launchd ジョブ）が行い、
-# ここは Unix ソケットとファイルで中継する。
+# ここは Unix ソケットで中継する（画面の枚は .screen.sock でメモリから受け取り、ディスクに書かない）。
 #   補助プログラムの置き場と、ソケット・画面のファイルの置き場（_set_dir）:
 #   - 配る Mac: helpers/Remote Code Control.app・Remote Code Screen.app（Developer ID で署名・公証）。ソケット等は mactab/（git の外）
 #   - 本人の Mac: extensions/mactab/（開発用の証明書の .bin/*.app）。extensions/mactab があればそちらを使う（今の許可のまま動く）
@@ -17,15 +17,16 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 HERE = BASE / "mactab"
 SOCK = HERE / ".inject.sock"
-FRAME = HERE / ".frame.jpg"
+FRAME = HERE / ".frame.jpg"   # 古い画面の補助プログラムが書く写し（.screen.sock が無いときだけ読む）
 WANT = HERE / ".want"
+SCREEN_SOCK = HERE / ".screen.sock"
 MEDIA_BIN = HERE / ".bin" / "mac-media"
 
 
 def _set_dir(config: dict) -> None:
     """ソケット・画面のファイルの置き場を決める。config の mactab_dir（BASE からの相対か絶対）、無ければ本人の Mac の
     extensions/mactab（あれば）、無ければ mactab/"""
-    global HERE, SOCK, FRAME, WANT, MEDIA_BIN
+    global HERE, SOCK, FRAME, WANT, MEDIA_BIN, SCREEN_SOCK
     want = (config or {}).get("mactab_dir") or ""
     if want:
         d = Path(os.path.expanduser(want))
@@ -35,8 +36,90 @@ def _set_dir(config: dict) -> None:
     else:
         HERE = BASE / "mactab"
     HERE.mkdir(parents=True, exist_ok=True)
-    SOCK, FRAME, WANT = HERE / ".inject.sock", HERE / ".frame.jpg", HERE / ".want"
+    SOCK, FRAME, WANT, SCREEN_SOCK = HERE / ".inject.sock", HERE / ".frame.jpg", HERE / ".want", HERE / ".screen.sock"
     MEDIA_BIN = HERE / ".bin" / "mac-media"
+
+
+# ---- 画面の枚 ----
+# 画面の補助プログラムは最新の 1 枚をメモリに持ち、.screen.sock で渡す。前は枚ごとに .frame.jpg に書いていて、
+# 見ている間ずっとディスクに書き続けた（本人の Mac で 1 日 30GB 超）。
+# .screen.sock が無い古い補助プログラムのときだけ .frame.jpg を読む。
+_want_at = {"t": 0.0}
+_wake_at = {"t": 0.0}
+
+
+def _touch_want():
+    """見ている印（.want の更新時刻）を進める。1 秒に 1 回まで（読む側は 5 秒以内かを見る。前は待つ間 5ms ごとに触っていた）。
+    誰かが見ている間は Mac の表示も起こしておく（フタを閉じた Mac は表示が消えると ScreenCaptureKit が
+    ディスプレイを返さず「no display」になる。2026-11-08 に caffeinate -u -d で復帰することを確認）。20 秒に 1 回まで"""
+    now = time.time()
+    if now - _want_at["t"] >= 1.0:
+        _want_at["t"] = now
+        try:
+            WANT.touch()
+        except OSError:
+            pass
+    if now - _wake_at["t"] >= 20:
+        _wake_at["t"] = now
+        try:
+            subprocess.Popen(["caffeinate", "-u", "-d", "-t", "30"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+
+def _screen_req(req: dict, timeout: float):
+    """画面の補助プログラムに 1 つ頼み、(返事, 本体) を返す"""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(str(SCREEN_SOCK))
+        s.sendall((json.dumps(req) + "\n").encode())
+        f = s.makefile("rb")
+        head = json.loads(f.readline() or b"{}")
+        n = int(head.get("len") or 0)
+        data = f.read(n) if n else b""
+        if len(data) != n:
+            raise ConnectionError("short read")
+        return head, data
+    finally:
+        s.close()
+
+
+def _next_frame(after: float, wait: float):
+    """after（前に受け取った枚の時刻）より新しい枚を最長 wait 秒待って (時刻, JPEG) を返す。無ければ None"""
+    _touch_want()
+    if SCREEN_SOCK.exists():
+        try:
+            head, data = _screen_req({"t": "frame", "after": after, "wait": wait}, wait + 5)
+            if data:
+                return float(head["at"]), data
+            return None
+        except (OSError, ConnectionError, ValueError, KeyError):
+            time.sleep(min(wait, 0.5))   # 補助プログラムの起動し直しの間。すぐに問い直さない
+            return None
+    deadline = time.time() + wait
+    while True:   # 古い補助プログラム（.frame.jpg）
+        _touch_want()
+        try:
+            st = FRAME.stat() if FRAME.exists() else None
+            if st and st.st_mtime > after + 1e-6:
+                data = FRAME.read_bytes()
+                if data:
+                    return st.st_mtime, data
+        except OSError:
+            pass
+        if time.time() >= deadline:
+            return None
+        time.sleep(0.005)
+
+
+def _screen_stat():
+    """最後の枚の時刻（無ければ None）。見ている印にはしない"""
+    if SCREEN_SOCK.exists():
+        head, _ = _screen_req({"t": "stat"}, 3)
+        at = float(head.get("at") or 0)
+        return at if at > 0 else None
+    return FRAME.stat().st_mtime if FRAME.exists() else None
 
 
 # 補助プログラムが持つ命令（status の caps）。古い補助プログラムには無い。10 秒だけ覚える
@@ -165,7 +248,7 @@ def _model():
 def _status():
     out = {"socket": SOCK.exists(), "helper": False, "trusted": False, "error": None, "model": _model()}
     if not SOCK.exists():
-        out["error"] = "Mac タブの補助プログラムが動いていません（導入のスクリプトで入れ直してください）"
+        out["error"] = "Mac タブの補助プログラムが起動していません（導入のスクリプトをもう一度実行してください）"
         return out
     try:
         r = _call([{"t": "status"}])
@@ -176,11 +259,12 @@ def _status():
             out["error"] = "「Remote Code 操作」の許可がまだです（システム設定 → プライバシーとセキュリティ →「アクセシビリティ」（macOS 27 は「デバイスの制御とデータへのアクセス」）で入れる）"
     except Exception as e:
         out["error"] = f"ヘルパーに接続できない: {e}"
-    # 画面ヘルパー: .frame.jpg が新しければ動いている（.want を touch して 2 秒待った結果で判断する）
+    # 画面ヘルパー: 最後の枚が新しければ動いている（見ている印を進めて 2 秒待った結果で判断する）
     try:
-        WANT.touch()
-        age = time.time() - FRAME.stat().st_mtime if FRAME.exists() else None
-        out["screen"] = {"frame": FRAME.exists(), "age": None if age is None else round(age, 1), "live": age is not None and age < 3}
+        _touch_want()
+        at = _screen_stat()
+        age = time.time() - at if at else None
+        out["screen"] = {"frame": at is not None, "age": None if age is None else round(age, 1), "live": age is not None and age < 3}
     except Exception as e:
         out["screen"] = {"frame": False, "age": None, "live": False, "error": str(e)}
     return out
@@ -352,14 +436,9 @@ def _display_size():
     except Exception:
         v = None
     if v is None:
-        try:
-            out = subprocess.run(["osascript", "-l", "JavaScript", "-e",
-                'ObjC.import("CoreGraphics"); var b=$.CGDisplayBounds($.CGMainDisplayID()); JSON.stringify({w:b.size.width,h:b.size.height})'],
-                capture_output=True, text=True, timeout=5).stdout.strip()
-            d = json.loads(out)
-            v = (float(d["w"]), float(d["h"]))
-        except Exception:
-            return _dsize["v"] or (2048.0, 1332.0)
+        # osascript で読み直す代わりは置かない。毎フレーム呼ばれるので、起動のたびに WindowServer にポートが残り、
+        # 数日で上限に届いて WindowServer が止まる（2026-12-04 本人の Mac で起きた。System Events を呼ぶ osascript 1 回で 1 個）
+        return _dsize["v"] or (2048.0, 1332.0)
     _dsize.update(at=now, v=v)
     return v
 
@@ -504,17 +583,8 @@ def _cursor_fast():
 
 
 def _cursor():
-    fast = _cursor_fast()
-    if fast is not None:
-        return fast
-    try:
-        out = subprocess.run(["osascript", "-l", "JavaScript", "-e",
-            'ObjC.import("CoreGraphics"); var e=$.CGEventCreate(null); var p=$.CGEventGetLocation(e); JSON.stringify({x:p.x,y:p.y})'],
-            capture_output=True, text=True, timeout=5).stdout.strip()
-        d = json.loads(out)
-        return float(d["x"]), float(d["y"])
-    except Exception:
-        return None
+    # osascript の代わりは置かない（_display_size と同じ理由。毎フレーム呼ばれる）
+    return _cursor_fast()
 
 
 # 1 つの要求の中のカーソルの見込み。要求の出来事は全部訳してからまとめてヘルパーへ送るので、2 つ目からの絶対位置は
@@ -547,10 +617,10 @@ def _tap(vk: int, mods: dict) -> list[dict]:
 
 
 # 最前面のアプリで「文字の入力欄」にフォーカスがあるか。iOS 側がソフトキーボードを自動で出すために使う
-# System Events の AXFocusedUIElement の role を 0.5 秒ごとに見る（見ている人がいる間だけ）。
-# 入力欄が無い・取れないアプリ（Device Hub など）はエラーになるので「無い」と扱う
+# 補助プログラムが AXFocusedUIElement の role を 0.5 秒ごとに読む（見ている人がいる間だけ）。
+# 補助プログラムが focus を持たないときは判定しない（「無い」と扱う）。System Events を呼ぶ osascript を 0.5 秒ごとに起動すると、
+# 起動のたびに WindowServer にポートが 1 個残り、上限（305,834）に届くと WindowServer が止まってログイン画面に戻る（2026-12-04 本人の Mac で起きた）
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"}
-_FOCUS_SCRIPT = 'tell application "System Events" to tell (first process whose frontmost is true) to get {role, subrole, position, size} of (value of attribute "AXFocusedUIElement")'
 _focus = {"text": False, "rect": None, "thread": None}
 
 
@@ -571,26 +641,6 @@ def _focus_poll():
                     _focus["raw"] = raw
                     with (HERE / "input.log").open("a") as fh:
                         fh.write(time.strftime("%H:%M:%S") + f" focus text={now} {raw}\n")
-                _focus["text"] = now
-            elif WANT.exists() and time.time() - WANT.stat().st_mtime < 5:
-                r = subprocess.run(["osascript", "-e", _FOCUS_SCRIPT], capture_output=True, text=True, timeout=5)
-                parts = [x.strip() for x in (r.stdout or "").strip().split(",")]
-                now = r.returncode == 0 and len(parts) >= 2 and parts[0] in TEXT_ROLES
-                rect = None
-                if now and len(parts) >= 6:
-                    try:
-                        x, y, w, h = (float(v) for v in parts[2:6])
-                        dw, dh = _display_size()
-                        rect = f"{x / max(1, dw):.4f},{y / max(1, dh):.4f},{w / max(1, dw):.4f},{h / max(1, dh):.4f}"   # 入力欄の位置と大きさ（画面に対する割合。iOS 側が拡大する）
-                    except Exception:
-                        rect = None
-                _focus["rect"] = rect
-                err = " ".join(x for x in (r.stderr or "").split() if "ApplePersistence" not in x and "osascript[" not in x and not x.startswith("2026-"))
-                raw = f"rc={r.returncode} out={parts} err={err[-120:]!r}"
-                if raw != _focus.get("raw"):   # 結果が変わったときだけ操作の記録に残す（効かないときの原因調べ）
-                    _focus["raw"] = raw
-                    with (HERE / "input.log").open("a") as f:
-                        f.write(time.strftime("%H:%M:%S") + f" focus text={now} {raw}\n")
                 _focus["text"] = now
             else:
                 _focus["text"] = False
@@ -683,9 +733,9 @@ def _set_screen_config(width: int, fps: "float | None" = None, quality: "float |
 
 
 def _ready() -> dict:
-    """使える機能の一覧（/api/features の mactab）のための確かめ。画面を取らせない（.want に触らない）"""
+    """使える機能の一覧（/api/features の mactab）のための確認。画面を取らせない（.want に触らない）"""
     if not SOCK.exists():
-        return {"on": False, "why": "Mac タブの補助プログラムが動いていません"}
+        return {"on": False, "why": "Mac タブの補助プログラムが起動していません"}
     try:
         r = _call([{"t": "status"}]) or {}
     except Exception:
@@ -753,72 +803,42 @@ def register(app, config):
         取りに来る形なら遅れは回線 1 往復＋転送時間で頭打ちになる。
         新しい枚が無ければ 204。応答ヘッダー X-Frame-Time に枚の時刻（epoch 秒）"""
         t_in = time.time()   # 計測（iOS 条件 388）: サーバの中でかかった時間（新しい枚を待った時間を含む）を X-Server-Ms で返す
-        deadline = time.time() + max(0.0, min(wait, 25.0))
-        woke = 0.0
         _focus_start()
         _hover_start()
-        while True:
-            try:
-                WANT.touch()
-                if time.time() - woke > 20:
-                    woke = time.time()
-                    subprocess.Popen(["caffeinate", "-u", "-d", "-t", "30"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                st = FRAME.stat() if FRAME.exists() else None
-                if st and st.st_mtime > after + 1e-6:
-                    data = FRAME.read_bytes()
-                    if data:
-                        now = time.time()
-                        headers = {"Cache-Control": "no-store", "X-Frame-Time": repr(st.st_mtime), "X-Text-Focus": "1" if _focus["text"] else "0",
-                                   # 計測（iOS 条件 388）: 送った時刻と、要求を受けてから返すまでの時間（ミリ秒）。アプリが通信・遅れを分けて出す
-                                   "X-Server-Now": repr(now), "X-Server-Ms": f"{(now - t_in) * 1000:.1f}"}
-                        if _focus["text"] and _focus.get("rect"):
-                            headers["X-Focus-Rect"] = _focus["rect"]
-                        headers["X-Cursor-Hot"] = "1" if _hover["hot"] and not _lowres_active() else "0"   # カーソルが押せる部品の上（小窓の合図。条件 199）。解像度を下げて拡大している間は出さない
-                        cur = _cursor_fast()   # カーソルの周りの拡大表示（iOS 側）のため、位置を画面に対する割合で添える
-                        if cur:
-                            w, h = _display_size()
-                            headers["X-Cursor"] = f"{cur[0] / max(1, w):.4f},{cur[1] / max(1, h):.4f}"
-                        return Response(content=data, media_type="image/jpeg", headers=headers)
-            except Exception:
-                pass
-            if time.time() >= deadline:
-                h204 = {"Cache-Control": "no-store", "X-Text-Focus": "1" if _focus["text"] else "0"}
-                if _focus["text"] and _focus.get("rect"):
-                    h204["X-Focus-Rect"] = _focus["rect"]
-                h204["X-Cursor-Hot"] = "1" if _hover["hot"] and not _lowres_active() else "0"
-                return Response(status_code=204, headers=h204)
-            time.sleep(0.005)   # 新しい枚に気づくまでの待ちを最大 5ms に（前は 0.02 秒。iOS 条件 388。stat を 1 秒に 200 回、見ている間だけ）
+        got = _next_frame(after, max(0.0, min(wait, 25.0)))
+        if got:
+            at, data = got
+            now = time.time()
+            headers = {"Cache-Control": "no-store", "X-Frame-Time": repr(at), "X-Text-Focus": "1" if _focus["text"] else "0",
+                       # 計測（iOS 条件 388）: 送った時刻と、要求を受けてから返すまでの時間（ミリ秒）。アプリが通信・遅れを分けて出す
+                       "X-Server-Now": repr(now), "X-Server-Ms": f"{(now - t_in) * 1000:.1f}"}
+            if _focus["text"] and _focus.get("rect"):
+                headers["X-Focus-Rect"] = _focus["rect"]
+            headers["X-Cursor-Hot"] = "1" if _hover["hot"] and not _lowres_active() else "0"   # カーソルが押せる部品の上（小窓の合図。条件 199）。解像度を下げて拡大している間は出さない
+            cur = _cursor_fast()   # カーソルの周りの拡大表示（iOS 側）のため、位置を画面に対する割合で添える
+            if cur:
+                w, h = _display_size()
+                headers["X-Cursor"] = f"{cur[0] / max(1, w):.4f},{cur[1] / max(1, h):.4f}"
+            return Response(content=data, media_type="image/jpeg", headers=headers)
+        h204 = {"Cache-Control": "no-store", "X-Text-Focus": "1" if _focus["text"] else "0"}
+        if _focus["text"] and _focus.get("rect"):
+            h204["X-Focus-Rect"] = _focus["rect"]
+        h204["X-Cursor-Hot"] = "1" if _hover["hot"] and not _lowres_active() else "0"
+        return Response(status_code=204, headers=h204)
 
     @app.get("/api/ext/mactab/stream.mjpg")
     @app.get("/api/ext/mackeys/stream.mjpg")   # 古い口（0.2.34 までのビルド用。0.2.35 が入ったら消す）
     def mactab_stream():
-        """MJPEG（multipart/x-mixed-replace）。<img src> で流れる。見ている間だけ .want を touch して画面ヘルパーを動かす"""
+        """MJPEG（multipart/x-mixed-replace）。<img src> で流れる。見ている間だけ画面ヘルパーを動かす"""
         def gen():
             last = 0.0
-            idle = 0
-            woke = 0.0
             while True:
                 try:
-                    WANT.touch()
-                    # 誰かが見ている間は Mac の表示を起こしておく（フタを閉じた Mac は表示が消えると ScreenCaptureKit が
-                    # ディスプレイを返さず「no display」になる。2026-11-08 に caffeinate -u -d で復帰することを確認）
-                    if time.time() - woke > 20:
-                        woke = time.time()
-                        try:
-                            subprocess.Popen(["caffeinate", "-u", "-d", "-t", "30"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        except Exception:
-                            pass
-                    st = FRAME.stat() if FRAME.exists() else None
-                    if st and st.st_mtime != last:
-                        last = st.st_mtime
-                        data = FRAME.read_bytes()
-                        if data:
-                            yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n"
-                            idle = 0
-                            time.sleep(0.03)
-                            continue
-                    idle += 1
-                    time.sleep(0.05)
+                    got = _next_frame(last, 5.0)
+                    if got:
+                        last, data = got
+                        yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n"
+                        time.sleep(0.03)
                 except GeneratorExit:
                     return
                 except Exception:
@@ -848,9 +868,9 @@ def register(app, config):
                     parts.append(f"click({ev.get('button', 'left')},{ev.get('count', 1)})")
                 elif t in ("swipe", "pinch4", "zoomstep"):
                     parts.append(f"{t}({ev.get('dir', '')})")
-                elif t in ("down", "up"):   # キーの番号と修飾も残す（2026-11-27 トラックパッドの払いの直後にキーの押し・離しが続き、何のキーかを見るため）
+                elif t in ("down", "up"):   # 修飾キーだけを残す。配信用では押したキーの番号を残さない（Mac タブで打ったパスワードなどが記録から読めないように。2026-12-04）
                     m = "".join(k[0] for k, on in (ev.get("mods") or {}).items() if on)
-                    parts.append(f"{t}({ev.get('vk')}{',' + m if m else ''})")
+                    parts.append(f"{t}({m})" if m else t)
                 else:
                     parts.append(str(t))
             with INPUT_LOG.open("a") as f:

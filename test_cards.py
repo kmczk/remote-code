@@ -49,6 +49,13 @@ class Validate(unittest.TestCase):
         self.bad({**CHECK, "buttons": [{"label": "x", "action": "open", "url": "file:///etc/passwd"}]}, "url")
         self.bad({**CHECK, "buttons": [{"label": "x", "action": "run", "command": "rm -rf"}]}, "command")
         self.bad({**CHECK, "buttons": [{"label": "x", "action": "shell", "command": "a"}]}, "action")
+        # 別のセッションを開くボタン（session）
+        ok = cards.validate({**CHECK, "buttons": [{"label": "sample-app を開く", "action": "session", "session": "sample-app", "x": 1}]})
+        self.assertEqual(ok["buttons"], [{"label": "sample-app を開く", "action": "session", "session": "sample-app"}])
+        self.bad({**CHECK, "buttons": [{"label": "x", "action": "session"}]}, "session")
+        self.bad({**CHECK, "buttons": [{"label": "x", "action": "session", "session": "a b"}]}, "session")
+        self.bad({**CHECK, "buttons": [{"label": "x", "action": "session", "session": "x" * 33}]}, "session")
+        self.assertIn("session", cards.ACTIONS)
         self.bad({"kind": "links", "items": [{"text": "x", "url": "https://e.example/" + "a" * 1000}] * 20}, "KB")   # 約 20KB
 
 

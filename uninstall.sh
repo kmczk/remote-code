@@ -1,7 +1,7 @@
 #!/bin/bash
 # uninstall.sh — install.sh で入れた物を外す。フォルダそのものは残す（消すときは --remove-folder）。
 #   ./uninstall.sh                  常駐・Tailscale serve・Claude Code の設定に足した物を外す
-#   ./uninstall.sh --remove-folder  さらにこのフォルダ（会話の添付・合言葉・設定を含む）を消す
+#   ./uninstall.sh --remove-folder  さらにこのフォルダ（会話の添付・アクセストークン・設定を含む）を消す
 set -u
 DIR="$(cd "$(dirname "$0")" && pwd)"
 LA="$HOME/Library/LaunchAgents"
@@ -44,6 +44,11 @@ for host in (d.get('Web') or {}).values():
 fi
 
 /usr/bin/python3 "$DIR/scripts/claude-settings.py" remove
+# フック（質問の控え）が書いた Claude Code の質問の中身。フックを外すと 1 日での掃除も止まるので、ここで消す（2026-12-05 プライバシーポリシーと合わせる）
+ASKDIR="$HOME/.claude/state/ask-pending"
+if [ -d "$ASKDIR" ]; then
+  rm -rf "$ASKDIR" && ok "Claude Code の質問の控え（~/.claude/state/ask-pending）を消しました"
+fi
 
 if [ "${1:-}" = "--remove-folder" ]; then
   case "$DIR" in

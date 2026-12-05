@@ -42,6 +42,7 @@ import apns as apns_mod
 import unread as unread_mod
 import suggest as suggest_mod
 import rc_auth
+import rc_log
 import cards as cards_mod
 import pages as pages_mod
 
@@ -1226,7 +1227,7 @@ def update_apply():
     すぐ返る。結果は /api/update/status。サーバは途中で再起動する（アプリは boot_id の変化で分かる）"""
     lock = BASE / ".update.lock"
     if lock.exists() and time.time() - lock.stat().st_mtime < 900:
-        raise HTTPException(409, "更新が動いています")
+        raise HTTPException(409, "更新を実行中です")
     # 補助はこのサーバの子にしない。サーバの子にすると、補助がサーバを再起動したときに launchd が一緒に止めることがある
     # （2026-12-01 の試しで、戻す途中の補助が止まった）。launchd の別のジョブとして 1 回だけ起こす
     import hashlib
@@ -1390,7 +1391,7 @@ def cards_run(req: CardRun):
     key = (req.session, req.card, req.button)
     with _card_run_lock:
         if key in _card_running:
-            return _card_error(409, "このボタンのコマンドはまだ動いています", "running")
+            return _card_error(409, "このボタンのコマンドはまだ実行中です", "running")
         _card_running.add(key)
     try:
         return cards_mod.run_command(spec, {"RC_SESSION": req.session, "RC_CARD": req.card, "RC_BUTTON": str(req.button)}, BASE)
@@ -1401,7 +1402,7 @@ def cards_run(req: CardRun):
 
 # ---- 資料のフォルダとページの値（dist-api.md 7 章の 7-4・7-5）----
 # 本人の Mac: config の pages {dir, url}。share のサーバが返すので、このサーバは返さない。
-# 配るサーバ: pages {dir, serve: true}。アプリで選んだフォルダを、このサーバが /share/ の下で返す（合言葉つき）
+# 配るサーバ: pages {dir, serve: true}。アプリで選んだフォルダを、このサーバが /share/ の下で返す（アクセストークンつき）
 PAGE_VALUES = pages_mod.Values(BASE / "page-values")
 
 
@@ -1429,7 +1430,8 @@ def share_file(rel: str):
     if p.name == "index.html" and rel and not rel.endswith("/") and not rel.endswith("index.html"):
         # フォルダを / なしで開いたら / 付きに回す（ページの中の相対の道を合わせる）
         return Response(status_code=307, headers={"Location": "/share/" + urllib.parse.quote(rel) + "/"})
-    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+    # 資料の置き場のページは、ページの値（/api/page-values）を同じオリジンで呼ぶので sandbox にしない（置き場は利用者が選んだフォルダ）
+    return FileResponse(p, headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
 
 class PagesDir(BaseModel):
@@ -1505,14 +1507,13 @@ def _send_debug(session: str, text: str) -> None:
         tail = [l.strip()[:60] for l in pane.rstrip().splitlines() if l.strip()][-3:]
         jsonl = next((s.get("jsonl") for s in _term_claude_sessions()
                       if s["name"] == session), None)
-        with open(SEND_DEBUG_LOG, "a") as f:
-            f.write(json.dumps({
-                "at": datetime.datetime.now().isoformat(timespec="seconds"),
-                "session": session, "len": len(text),
-                "jsonl": Path(jsonl).name[:8] if jsonl else None,
-                "spinner": spinner, "choice": choice, "dialog": bool(dialog),
-                "limit": (limit or {}).get("kind"), "pane_tail": tail,
-            }, ensure_ascii=False) + "\n")
+        rc_log.append_capped(SEND_DEBUG_LOG, json.dumps({
+            "at": datetime.datetime.now().isoformat(timespec="seconds"),
+            "session": session, "len": len(text),
+            "jsonl": Path(jsonl).name[:8] if jsonl else None,
+            "spinner": spinner, "choice": choice, "dialog": bool(dialog),
+            "limit": (limit or {}).get("kind"), "pane_tail": tail,
+        }, ensure_ascii=False))
     except Exception as e:      # 計測はサービスを止めない
         print(f"[send-debug] {e!r}")
 
@@ -1521,10 +1522,9 @@ def _key_debug(session: str, key: str, src: str = "") -> None:
     """取り消し（Esc）などのキーの送信を send-debug.log に 1 行残す（その時の選択待ち・ダイアログの有無つき）"""
     try:
         spinner, choice, dialog, limit, _login = _pane_state(session)
-        with open(SEND_DEBUG_LOG, "a") as f:
-            f.write(json.dumps({"at": datetime.datetime.now().isoformat(timespec="seconds"), "session": session,
-                                "key": key, "src": src[:40], "spinner": spinner, "choice": choice, "dialog": bool(dialog)},
-                               ensure_ascii=False) + "\n")
+        rc_log.append_capped(SEND_DEBUG_LOG, json.dumps({"at": datetime.datetime.now().isoformat(timespec="seconds"), "session": session,
+                                                         "key": key, "src": src[:40], "spinner": spinner, "choice": choice, "dialog": bool(dialog)},
+                                                        ensure_ascii=False))
     except Exception as e:      # 計測はサービスを止めない
         print(f"[key-debug] {e!r}")
 
@@ -1694,10 +1694,10 @@ def term_permission(req: TermPermission):
     perm = _perm_prompt(run([TMUX, "capture-pane", "-p", "-t", _tgt(req.session)], quiet=True))
     if not perm:
         _key_debug(req.session, "perm-refused:closed")
-        raise HTTPException(409, "許可の確かめはもう閉じています")
+        raise HTTPException(409, "許可の確認はもう閉じています")
     if perm["sig"] != req.sig:
         _key_debug(req.session, "perm-refused:changed")
-        raise HTTPException(409, "別の確かめに替わっています")
+        raise HTTPException(409, "別の確認に替わっています")
     _key_debug(req.session, "perm-allow" if req.allow else "perm-deny")
     run([TMUX, "send-keys", "-t", _tgt(req.session), "1" if req.allow else "Escape"])
     return {"ok": True}
@@ -1721,9 +1721,9 @@ def term_reply(req: TermReply):
         raise HTTPException(400, "テキストが長すぎます")
     info = next((x for x in _term_claude_sessions() if x["name"] == req.session), None)
     if not info:
-        raise HTTPException(409, "この会話で Claude が動いていません")
+        raise HTTPException(409, "この会話で Claude は起動していません")
     if info.get("dialog") or info.get("status") == "choice":
-        raise HTTPException(409, "確かめか質問が出ています")
+        raise HTTPException(409, "確認か質問が出ています")
     if not _pane_has_input(run([TMUX, "capture-pane", "-p", "-t", _tgt(req.session)], quiet=True)):
         raise HTTPException(409, "入力欄が出ていません")
     _send_debug(req.session, text)
@@ -1808,10 +1808,32 @@ TERM_RUNNING_SECS = 20  # JSONLがこの秒数以内に更新されていれば�
 RESUME_RE = re.compile(r"--resume[= ]+([0-9a-f-]{36})")
 
 
+_PROC_TABLE: dict = {"at": 0.0, "children": {}}
+_PROC_TABLE_LOCK = threading.Lock()
+PROC_TABLE_TTL = 1.0
+
+
+def _proc_children() -> dict[str, list[tuple[str, str]]]:
+    """親の pid → [(子の pid, コマンド)]。ps を 1 回だけ流して作り、PROC_TABLE_TTL 秒使い回す。
+    前は会話ごとに pgrep と ps を 2〜3 回起動していて、会話が 20 あると一覧 1 回で約 50 回になり、
+    Mac の負荷が高いときに一覧と会話の口が 1.5〜3 秒かかった（2026-12-05 iOS の撮影チェックの会話の撮影が「読み込み中」のまま外れた）"""
+    with _PROC_TABLE_LOCK:
+        now = time.monotonic()
+        if now - _PROC_TABLE["at"] < PROC_TABLE_TTL:
+            return _PROC_TABLE["children"]
+        children: dict[str, list[tuple[str, str]]] = {}
+        for line in run(["/bin/ps", "-axo", "pid=,ppid=,command="], quiet=True).splitlines():
+            m = re.match(r"\s*(\d+)\s+(\d+)\s+(.*)", line)
+            if m:
+                children.setdefault(m.group(2), []).append((m.group(1), m.group(3)))
+        _PROC_TABLE.update(at=now, children=children)
+        return children
+
+
 def _pane_claude_pid(pane_pid: str) -> str | None:
     # ペインのシェル直下のclaudeプロセスPID
-    for pid in run(["/usr/bin/pgrep", "-P", pane_pid]).split():
-        if re.search(r"(^|/)claude( |$)", run(["/bin/ps", "-o", "command=", "-p", pid])):
+    for pid, command in _proc_children().get(str(pane_pid), []):
+        if re.search(r"(^|/)claude( |$)", command):
             return pid
     return None
 
@@ -2034,7 +2056,7 @@ def _parked_job_info(session: str):
 
 
 def _parked_probe(session: str):
-    """claude-log のロングポーリングの見張りに足す、job の状態のファイルの更新時刻（合格条件 324。動いている → 終わった を早く出す）"""
+    """claude-log のロングポーリングの見張りに足す、job の状態のファイルの更新時刻（合格条件 324。実行中 → 完了 を早く出す）"""
     p = _parked_jobs.get(session)
     if not p or not _JOB_ID_RE.fullmatch(p["job"]):
         return None
@@ -2241,7 +2263,12 @@ def _term_claude_sessions() -> list[dict]:
             _running_since.pop(name, None)
         status = "running" if spinner else ("choice" if choice or dialog else "limited" if limited else "idle")
         # 入力待ちでも裏で作業が動いていれば数を付ける（status は変えない。通知・PWA は今のまま。iOS の一覧は「バックグラウンド」の札。350）
-        bg = _pane_background(run([TMUX, "capture-pane", "-p", "-t", _tgt(name)], quiet=True)) if status == "idle" else None
+        if status == "idle":
+            got = _last_capture.get(name)   # すぐ前に _pane_state が取り込んだ画面を使う（取り込みを 1 回減らす）
+            bg = _pane_background(got[1] if got and time.monotonic() - got[0] < 1.0
+                                  else run([TMUX, "capture-pane", "-p", "-t", _tgt(name)], quiet=True))
+        else:
+            bg = None
         sessions.append({
             "name": name,
             "title": custom_titles.get(name) or _jsonl_title(jsonl),
@@ -2302,8 +2329,9 @@ def _pane_body_running(name: str, pane: str) -> bool:
 
 # Claude Code が自分で出す会話の状態（busy・waiting・idle）。`claude agents --json` が、動いている会話の pid と status を出す
 # （2.1.333。2.1.332 の会話も出る。2026-12-01 に確かめた）。busy は返答の途中でスピナーが消えている間も続くので、
-# 本文の変化からの推し量り（_pane_body_running）より先に使う。ただし busy はバックグラウンドのエージェントだけが動いている間も出るので、
-# 画面にエージェントの数があるときは推し量りに戻す。一覧は数秒ごとに全部の会話を見るので、1 回の結果を AGENTS_TTL 秒使い回し、
+# 本文の変化からの推し量り（_pane_body_running）より先に使う。ただし busy は、返答を終えて入力欄で待っている間も、バックグラウンドの
+# シェル・モニター・エージェントが動いていれば出る（の会話が
+# 28 分「応答を出力中…」のままだった）。画面の足の行にそれらの数があるときは推し量りに戻し、入力待ち＋バックグラウンド（iOS 条件 350）にする。一覧は数秒ごとに全部の会話を見るので、1 回の結果を AGENTS_TTL 秒使い回し、
 # 失敗したら AGENTS_RETRY 秒は呼ばずに推し量りに戻す
 AGENTS_TTL = 2.0
 AGENTS_RETRY = 60
@@ -2311,28 +2339,51 @@ _agents_cache: dict = {"at": 0.0, "map": None}
 _agents_lock = threading.Lock()
 
 
+AGENTS_MAX_AGE = 10.0   # これより古い結果は使わず推し量りに戻す（取り直しが続けて失敗・遅いとき）
+
+
+def _agents_refresh() -> None:
+    """claude agents --json を呼んで結果を書き替える。鍵は書き替えるときだけ持つ（CLI の起動は 0.2〜1 秒かかるので、待たせない）"""
+    m = None
+    try:
+        r = subprocess.run([CLAUDE_BIN, "agents", "--json"], capture_output=True, text=True, timeout=5,
+                           cwd=str(HOME), stdin=subprocess.DEVNULL)
+        rows = json.loads(r.stdout) if r.returncode == 0 else None
+        if isinstance(rows, list):
+            m = {str(x["pid"]): x.get("status") for x in rows if isinstance(x, dict) and x.get("pid")}
+        else:
+            print(f"[agents] 終了コード {r.returncode}: {(r.stderr or r.stdout)[:200]}")
+    except Exception as e:
+        print(f"[agents] {e!r}")
+    with _agents_lock:
+        _agents_cache.update(at=time.monotonic(), map=m, busy=False)
+
+
 def _claude_agent_status(pid: str | None) -> str | None:
-    """会話（claude の pid）の status。分からなければ None"""
+    """会話（claude の pid）の status。分からなければ None。
+    古くなったら裏のスレッドで取り直し、その間は前の結果を返す（要求は CLI の完了を待たない。最初の 1 回だけ待つ）"""
     if not pid:
         return None
     with _agents_lock:
         now = time.monotonic()
         c = _agents_cache
-        if not c["at"] or now - c["at"] >= (AGENTS_TTL if c["map"] is not None else AGENTS_RETRY):
-            m = None
-            try:
-                r = subprocess.run([CLAUDE_BIN, "agents", "--json"], capture_output=True, text=True, timeout=5,
-                                   cwd=str(HOME), stdin=subprocess.DEVNULL)
-                rows = json.loads(r.stdout) if r.returncode == 0 else None
-                if isinstance(rows, list):
-                    m = {str(x["pid"]): x.get("status") for x in rows if isinstance(x, dict) and x.get("pid")}
-                else:
-                    print(f"[agents] 終了コード {r.returncode}: {(r.stderr or r.stdout)[:200]}")
-            except Exception as e:
-                print(f"[agents] {e!r}")
-            c["at"], c["map"] = now, m
-        m = c["map"]
-    return m.get(str(pid)) if m is not None else None
+        stale = not c["at"] or now - c["at"] >= (AGENTS_TTL if c["map"] is not None else AGENTS_RETRY)
+        start = stale and not c.get("busy")
+        if start:
+            c["busy"] = True
+        first = not c["at"]
+    if start and first:
+        _agents_refresh()
+    elif start:
+        threading.Thread(target=_agents_refresh, daemon=True, name="agents-refresh").start()
+    with _agents_lock:
+        m, at = _agents_cache["map"], _agents_cache["at"]
+    if m is None or time.monotonic() - at > AGENTS_MAX_AGE:
+        return None
+    return m.get(str(pid))
+
+
+_last_capture: dict[str, tuple[float, str]] = {}   # 会話の名前 → (取り込んだ時刻, 画面)。一覧で同じ画面を 2 回取り込まないため
 
 
 def _pane_state(name: str, claude_pid: str | None = None) -> tuple[str, bool, str, dict | None, dict | None]:
@@ -2344,6 +2395,7 @@ def _pane_state(name: str, claude_pid: str | None = None) -> tuple[str, bool, st
     利用上限（5時間・週次・spend limit等）はJSONLに残らないまま画面だけに出て
     作業が止まるので、同じくペインから読んで状態にする"""
     pane = run([TMUX, "capture-pane", "-p", "-t", _tgt(name)])
+    _last_capture[name] = (time.monotonic(), pane)
     lines = pane.splitlines()[-25:]
     spinner = ""
     for line in reversed(lines):
@@ -2371,7 +2423,7 @@ def _pane_state(name: str, claude_pid: str | None = None) -> tuple[str, bool, st
     if not spinner and not choice and not dialog:
         guess = _pane_body_running(name, pane)   # 推し量りは毎回呼び、画面の控えを新しく保つ
         status = _claude_agent_status(claude_pid)
-        if status is not None and not _pane_background(pane)["agents"]:
+        if status is not None and not any(_pane_background(pane).values()):
             guess = status == "busy"
         if guess:
             spinner = "応答を出力中…"
@@ -2384,20 +2436,36 @@ def _pane_state(name: str, claude_pid: str | None = None) -> tuple[str, bool, st
 # 動いているエージェントは「◯ general-purpose  … 7m 13s · ↓ 219.4k tokens」の行（「← for agents」は案内で数ではない）
 BG_COUNT_RE = re.compile(r"(?:·|,)\s*(?:←\s*)?(\d+)\s+(shells?|monitors?|agents?)\b")
 BG_AGENT_ROW_RE = re.compile(r"^\s*◯\s+\S.*·\s*[↓↑]\s*[\d.]+k?\s+tokens")
+# 種類が混ざると「· 2 background tasks」とまとめて出る（2.1.336。シェルとエージェントが 1 つずつのとき。2026-12-04 に確認）。
+# 窓が狭いと「2 background tas」で切れるので、頭だけで見る。種類は分からないので tasks に数える
+BG_TASKS_RE = re.compile(r"(?:·|,)\s*(\d+)\s+background\s+t")
+# ワークフロー（Workflow のツール）は、足の行の下に「◯ 名前  ▰▰▰▱▱▱」の進み具合の行を出し、入力欄の上に「✻ Waiting for 1 dynamic workflow to finish」を出す。
+# どちらも数えないと、返答を終えた会話が「応答を出力中…」のままになる（2026-12-05 本人の報告。claude agents --json は busy を返す）
+BG_WORKFLOW_ROW_RE = re.compile(r"^\s*◯\s+\S.*[▰▱]{3,}")
+BG_WORKFLOW_WAIT_RE = re.compile(r"Waiting for (\d+) (?:dynamic )?workflows?")
 
 
 def _pane_background(pane: str) -> dict:
-    """画面の下の行から、バックグラウンドで動いているシェル・モニター・エージェントの数を読む。{"shells", "monitors", "agents"}（無ければ 0）"""
+    """画面の下の行から、バックグラウンドで実行中のシェル・モニター・エージェント・ワークフローの数を読む。
+    {"shells", "monitors", "agents", "tasks", "workflows"}（無ければ 0）。tasks は種類の分からない「N background tasks」の数。
+    アプリは知らない欄（tasks・workflows）を読み飛ばす"""
     tail = pane.rstrip().splitlines()[-14:]
-    out = {"shells": 0, "monitors": 0, "agents": 0}
-    rows = 0
+    out = {"shells": 0, "monitors": 0, "agents": 0, "tasks": 0, "workflows": 0}
+    rows = wf_rows = 0
     for ln in tail:
         if BG_AGENT_ROW_RE.match(ln):
             rows += 1
+        elif BG_WORKFLOW_ROW_RE.match(ln):
+            wf_rows += 1
+        for n in BG_WORKFLOW_WAIT_RE.findall(ln):
+            out["workflows"] = max(out["workflows"], int(n))
         for n, kind in BG_COUNT_RE.findall(ln):
             key = "shells" if kind.startswith("shell") else "monitors" if kind.startswith("monitor") else "agents"
             out[key] = max(out[key], int(n))
+        for n in BG_TASKS_RE.findall(ln):
+            out["tasks"] = max(out["tasks"], int(n))
     out["agents"] = max(out["agents"], rows)
+    out["workflows"] = max(out["workflows"], wf_rows)
     return out
 
 
@@ -3685,7 +3753,10 @@ def term_claude_team_log(id: str, project: str = "", limit: int = 200):
 def term_claude_sessions(shell: int = 0):
     # limit（利用上限の状態）は一覧のバッジに使うので、ここで落とさない。unread は未読の会話（一覧の「未読」の札。iOS の合格条件 332）
     unread_names = set(unread_mod.load(UNREAD_FILE))
+    # background は入力待ちの会話の裏で動いているシェル・モニター・エージェントの数（iOS 条件 350 の「バックグラウンド」の札）。
+    # 2026-11-15 に _term_claude_sessions に足したが、この口の欄の選び方に入っておらず、アプリに届いていなかった（2026-12-04）
     rows = [{**{k: s[k] for k in ("name", "title", "path", "status", "updated", "limit", "provider")},
+             "background": s.get("background"),
              "unread": s["name"] in unread_names}
             for s in _term_claude_sessions()]
     # Remote Code が作ったシェル（provider "shell"、status "shell"）。Claude も Codex も動いていない物だけ。
@@ -3756,7 +3827,7 @@ def _shell_notify_loop():
                     secs = int(now - prev["since"])
                     if _shell_done_secs() and secs >= _shell_done_secs():
                         title = _load_titles().get(name) or name
-                        push_send({"title": f"コマンドが終わりました: {title}", "kind": "コマンド", "conv": title,
+                        push_send({"title": f"コマンドが完了しました: {title}", "kind": "コマンド", "conv": title,
                                    "body": f"{prev['command']}（{secs // 60} 分 {secs % 60} 秒）" if secs >= 60
                                            else f"{prev['command']}（{secs} 秒）",
                                    "url": f"/?open=term:{name}", "tag": f"shell-done-{name}"})
@@ -4242,6 +4313,8 @@ def _ask_pane_ask(session: str, mark=None, _widened: bool = False) -> dict | Non
     # ないので落とす。中身は折り返しで切れており復元できないため、
     # 「preview形式である」ことだけをarrowとして伝える（数字キーが効かない）
     arrow = any(_BOX_RE.search(x) for x in lines[bar + 1:])
+    # Type something の行は、文が入ると「Type something」の字が消えて選択肢と見分けがつかないので、番号で除く（iOS 条件 651）
+    other_n = _ask_rows(lines[bar + 1:])["other"]
     for line in lines[bar + 1:]:
         line = _BOX_RE.sub("", line)
         t = line.strip()
@@ -4261,7 +4334,7 @@ def _ask_pane_ask(session: str, mark=None, _widened: bool = False) -> dict | Non
                 label = boxed.group(2)
             elif label.endswith("✔"):  # 単一選択の選択済み「1. 赤 ✔」
                 label = label[:-1].strip()
-            if any(label.rstrip(".。 ").startswith(x) for x in _ASK_META_OPTS):
+            if n == other_n or any(label.rstrip(".。 ").startswith(x) for x in _ASK_META_OPTS):
                 cur = False  # CCが付ける疑似選択肢（自由入力・チャット継続）は出さない
                 continue
             if boxed:
@@ -4379,6 +4452,219 @@ def _ask_add_saved(sid: str, ask: dict | None) -> dict | None:
                 opts.append(o)
         out.append({**q, "options": opts})
     return {**ask, "questions": out} if changed else ask
+
+
+# ---- 質問の「Type something」（Other。自由入力の答え。iOS 条件 651・dist-api.md 3 章の ask-other）----
+# Claude Code 2.1.336 で測った動き（2026-12-04、使い捨ての会話 3 本）:
+# - 単一選択: 空の「N. Type something.」の行の数字でカーソルがその行に移り、打った文が入る。Enter で答えが決まり次の問いへ進む。
+#   文がもうある行の数字は、前の文のまま答えが決まって直せない。なので行へは ↑↓ で移る
+# - 複数選択: 数字はチェックの付け外しだけでカーソルは動かず、カーソルが別の行のときに打った文は消える（本人が答えられなかったわけ）。
+#   行で打つとチェックが付き、Enter で外れる。↑ で離れると文とチェックが残り、その後の Tab で次の問いへ進む
+#   （欄の中の Tab は、問いの中の「Next」「Submit」の行へ移るだけ）
+# - preview の付いた問いには行が無い（「n to add notes」と番号の無い「Chat about this」だけ）
+# - 改行は欄の中では改行になるが、Claude には落ちて届く。ctrl-u は折り返した最後の 1 行分しか消さない。ctrl-e と BSpace なら全部消える
+ASK_OTHER_MAX = 500
+_ASK_OTHER_LOCK = threading.Lock()
+_ASK_MARK_RE = re.compile(r"^\[([✔ ])\]\s*(.*)$")
+
+
+def _ask_rows(body: list[str]) -> dict:
+    """質問のダイアログの本文の行から、番号の行（選択肢・Type something・Chat about this）を読む。
+    返す: cursor（❯ の行の番号）・multi（複数選択か）・chat（Chat about this の番号）・other（Type something の行の番号。無ければ None）・
+    other_text（その行に入っている文。空なら None）・other_on（単一選択の ✔ か複数選択の [✔]）"""
+    rows, cursor, chat, cur = [], None, None, None
+    for raw in body:
+        line = _BOX_RE.sub("", raw)
+        t = line.strip()
+        if not t:
+            continue
+        m = _ASK_OPT_RE.match(line)
+        if m:
+            n = int(m.group(1))
+            if n == 1:      # 番号が 1 から振り直されたら、前の並びは会話の中の番号の行
+                rows, cursor, chat = [], None, None
+            if re.match(r"^\s*❯\s*[1-9]\.", line):
+                cursor = n
+            cur = {"n": n, "label": m.group(2).strip(), "cont": []}
+            rows.append(cur)
+            if cur["label"].rstrip(".。 ").startswith("Chat about this"):
+                chat, cur = n, None
+            continue
+        if t.startswith("─") or t.startswith("Enter to") or t.startswith("Notes:") or t.lstrip("❯").strip() in ("Next", "Submit"):
+            cur = None      # 罫線・キーの案内・複数選択の問いの中の「Next」「Submit」の行で、行の続きが終わる
+            continue
+        if cur is not None:
+            cur["cont"].append(t)
+    multi = any(_ASK_MARK_RE.match(r["label"]) for r in rows)
+
+    def bare(label: str) -> tuple[str, bool]:
+        mm = _ASK_MARK_RE.match(label)
+        if mm:
+            return mm.group(2).strip(), mm.group(1) == "✔"
+        if label.endswith("✔"):
+            return label[:-1].rstrip(), True
+        return label, False
+
+    other = None
+    if chat and chat > 2 and any(r["n"] == chat - 1 for r in rows):
+        other = chat - 1    # Type something は Chat about this のすぐ上。文が入ると「Type something」の字は消える
+    else:
+        other = next((r["n"] for r in rows if bare(r["label"])[0].rstrip(".。 ") == "Type something"), None)
+    text, on = None, False
+    row = next((r for r in rows if r["n"] == other), None)
+    if row:
+        first, on = bare(row["label"])
+        joined = _join_wrapped([first] + row["cont"])
+        text = None if (not row["cont"] and first.rstrip(". ") == "Type something") or not joined else joined
+    return {"cursor": cursor, "multi": multi, "chat": chat, "other": other, "other_text": text, "other_on": on}
+
+
+def _ask_other_screen(session: str) -> dict:
+    """自由入力の操作の前後に見る、いまのダイアログ。tab: 問いの番号・"submit"・None、answered: タブの行の ☒（見えなければ None）、
+    ほかは _ask_rows の値。capture-pane は色つきの 1 回だけ（2 回取ると間に画面が動く）"""
+    esc = run([TMUX, "capture-pane", "-p", "-e", "-t", _tgt(session)], quiet=True)
+    esc_lines = esc.splitlines()
+    lines = _SGR_RE.sub("", esc).splitlines()
+    bar = max((i for i, ln in enumerate(lines) if "Submit" in ln and ("☐" in ln or "☒" in ln)), default=-1)
+    if bar >= 0:
+        body = lines[bar + 1:]
+        tab = _ask_current_tab(esc_lines[bar]) if bar < len(esc_lines) else None
+        if _ask_review_flat(re.sub(r"\s+", "", "".join(body))):
+            tab = "submit"
+        answered = [c == "☒" for c in lines[bar] if c in "☐☒"]
+    else:
+        # 窓が低くタブの行が見えないとき（iOS 条件 306）は、覚えている問いの文から今の問いを決める
+        body = lines[-60:]
+        if _ask_review_bottom(lines):
+            tab = "submit"
+        else:
+            ask = _ask_pane_from_cache(session, lines)
+            tab = (ask or {}).get("dialog", {}).get("tab")
+        answered = None
+    return {"tab": tab, "answered": answered, **_ask_rows(body)}
+
+
+def _ask_other_wait(session: str, done, secs: float) -> dict:
+    """画面を 0.15 秒ごとに読み直し、done(画面) が真になるか secs 秒たったら、最後に読んだ画面を返す。
+    質問が閉じたら tab を None にして返す"""
+    end = time.monotonic() + secs
+    while True:
+        time.sleep(0.15)
+        st = _ask_other_screen(session) if _ask_dialog_open(session) else \
+            {"tab": None, "cursor": None, "other_text": None, "other_on": False, "multi": False, "other": None}
+        if done(st) or time.monotonic() >= end:
+            return st
+
+
+def _ask_other_clean(text: str) -> str:
+    """改行・タブは空白に替え（Claude Code は欄の改行を落として渡す）、ほかの制御文字を除いて前後を詰める"""
+    t = re.sub(r"\r\n|[\r\n\t]", " ", text or "")
+    return re.sub(r"[\x00-\x1f\x7f]", "", t).strip()
+
+
+def _ask_other_attach(session: str, ask: dict | None) -> dict | None:
+    """アプリに返す問いに、自由入力の答えの値を足す（iOS 条件 651）。
+    questions[i].other: その問いに Type something の行があるか（preview の付いた問いは無い）。
+    questions[i].other_text・other_on: 今のタブの問いだけ、その行に入っている文と、選ばれているか（ほかの問いは null と false）。
+    dialog の checks・selected からは Type something の行の番号を除く（選ばれているかは other_on で見る）"""
+    if not ask or not ask.get("questions"):
+        return ask
+    dialog = dict(ask.get("dialog") or {})
+    tab = dialog.get("tab")
+    scr = None
+    if isinstance(tab, int):
+        try:
+            scr = _ask_other_screen(session)
+        except Exception:
+            scr = None
+        if scr and scr["tab"] != tab:
+            scr = None      # 読み直す間に画面が動いた
+    out = []
+    for i, q in enumerate(ask["questions"]):
+        has = not (q.get("arrow") or any((o.get("preview") or "").strip() for o in q.get("options") or []))
+        q = {**q, "other": has, "other_text": None, "other_on": False}
+        if scr and i == tab:
+            q.update(other=scr["other"] is not None, other_text=scr["other_text"], other_on=scr["other_on"])
+            n = scr["other"]
+            if n is not None:
+                dialog["checks"] = [c for c in dialog.get("checks") or [] if c != n]
+                if dialog.get("selected") == n:
+                    dialog["selected"] = None
+        out.append(q)
+    res = {**ask, "questions": out}
+    if ask.get("dialog") is not None:
+        res["dialog"] = dialog
+    return res
+
+
+class AskOther(BaseModel):
+    session: str
+    q: int          # 問いの番号（0 始まり）。アプリは先に tab・btab でこの問いへ移ってから呼ぶ
+    text: str
+
+
+@app.post("/api/term/ask-other")
+def term_ask_other(req: AskOther):
+    """質問の問い q の「Type something」の行に文を入れて答える（iOS 条件 651・dist-api.md 3 章）。
+    ↑↓ でその行へ移り、前の文があれば消し、打つ。単一選択は Enter で答えを決め（次の問いか送信の画面へ進む）、
+    複数選択は ↑ で欄を出る（文とチェックが残り、アプリの tab・回答を送信が今までどおり効く）。送った後に画面を読み直して確かめる"""
+    if not SESSION_RE.match(req.session):
+        raise HTTPException(400, "不正なセッション名")
+    text = _ask_other_clean(req.text)
+    if not text:
+        raise HTTPException(400, "文を入れてください")
+    if len(text) > ASK_OTHER_MAX:
+        raise HTTPException(400, f"{ASK_OTHER_MAX} 字までにしてください")
+    tgt = _tgt(req.session)
+
+    def refuse(why: str, detail: str):
+        _key_debug(req.session, f"ask-other-refused:{why}:q{req.q}")
+        raise HTTPException(409, detail)
+
+    with _ASK_OTHER_LOCK:
+        if not _ask_dialog_open(req.session):
+            refuse("closed", "質問はもう閉じていました")
+        st = _ask_other_screen(req.session)
+        _key_debug(req.session, f"ask-other:q{req.q}:len{len(text)}@{st['tab']}")
+        if st["tab"] != req.q:
+            refuse("tab", "質問の画面が変わっていました。もう一度選んでください")
+        n = st["other"]
+        if n is None:
+            refuse("none", "この質問は自由入力で答えられません")
+        c = st["cursor"] or 1
+        for _ in range(9):              # 行へは ↑↓ で 1 つずつ移る（数字は単一選択で前の文のまま答えを決め、複数選択では移らない）
+            if c == n:
+                break
+            run([TMUX, "send-keys", "-t", tgt, "Down" if c < n else "Up"])
+            time.sleep(0.12)
+            c += 1 if c < n else -1
+        st2 = _ask_other_wait(req.session, lambda s: s["cursor"] == n or s["tab"] != req.q, 3)
+        if st2["tab"] != req.q or st2["cursor"] != n:
+            refuse("move", "質問の画面が変わっていました。もう一度選んでください")
+        if st2["other_text"]:
+            # 長い文は Claude Code が 1 字ずつ描き直すので、消し終わるまで数秒かかる（300 字で約 1 秒）
+            run([TMUX, "send-keys", "-t", tgt, "C-e"])
+            run([TMUX, "send-keys", "-t", tgt, "-N", str(min(len(st2["other_text"]) + 20, 4100)), "BSpace"])
+            if _ask_other_wait(req.session, lambda s: not s["other_text"], 8)["other_text"]:
+                refuse("clear", "前に入れた文を消せませんでした。もう一度送ってください")
+        run([TMUX, "send-keys", "-t", tgt, "-l", "--", text])
+        want = _ask_flat(text)
+        typed = _ask_other_wait(req.session, lambda s: want[-20:] in _ask_flat(s["other_text"] or ""), 6)
+        if want[-20:] not in _ask_flat(typed["other_text"] or ""):
+            refuse("type", "自由入力の答えが入りませんでした。質問の画面を確認してください")
+        if st2["multi"]:
+            run([TMUX, "send-keys", "-t", tgt, "Up"])     # 欄を出る。Enter はチェックを外す
+            after = _ask_other_wait(req.session, lambda s: s["cursor"] != n, 3)
+            ok = after["tab"] == req.q and after["cursor"] != n and after["other_on"] and \
+                want[:20] in _ask_flat(after["other_text"] or "")
+        else:
+            run([TMUX, "send-keys", "-t", tgt, "Enter"])
+            # 答えが決まると次の問いか送信の画面へ進む。問いが 1 つなら質問が閉じる
+            after = _ask_other_wait(req.session, lambda s: s["tab"] != req.q, 4)
+            ok = after["tab"] != req.q
+        if not ok:
+            refuse("verify", "自由入力の答えが入りませんでした。質問の画面を確認してください")
+        return {"ok": True, "tab": after["tab"], "ts": time.time()}
 
 
 CLAUDE_LOG_WAIT_MAX = 8.0     # 変化待ちの上限秒。VIEWING_SECS より短くして視聴中判定を切らさない
@@ -4500,6 +4786,7 @@ def _build_claude_log(session: str, limit: int, info: dict, events: bool = False
             msgs.append({k: v for k, v in pending_ask.items() if k != "dialog"})
     else:
         _ask_pane_forget(session, _ask_pane_mark(msgs))
+    pending_ask = _ask_other_attach(session, pending_ask)
     # 番号付きだがAskUserQuestion形式でない選択UI（permission確認・/theme等）は
     # 質問に構造化できないので、番号なしダイアログと同じ画面カードで操作させる。
     # /themeのようにカーソル位置で番号付き検知（❯ 1.）に出入りする画面でも、
@@ -4555,6 +4842,13 @@ UPLOAD_RE = re.compile(r"^[a-f0-9]{12}\.[a-z0-9]+$")
 UPLOAD_MAX_RAW = 2 * 1024 * 1024 * 1024  # 生ボディ送信の上限（2GB）。書庫は数百MBになる
 
 
+@app.on_event("startup")
+def start_upload_pruning():
+    # 添付は 90 日より古い物と、合計 2GB を超えた分の古い順に消す（7 日以内の物は残す。rc_log.prune_uploads。
+    # 2026-12-04 開発に使っている Mac の uploads が 593 件・918MB になり、消す処理が無かった）
+    rc_log.start_upload_pruning(UPLOADS)
+
+
 class Upload(BaseModel):
     name: str
     data_b64: str
@@ -4603,12 +4897,33 @@ async def claude_upload_raw(request: Request, name: str):
     return {"file": fname, "path": str(dest), "size": size}
 
 
+# 利用者が持ち込んだファイル（添付・会話に出たファイル・プレビュー）の HTML・SVG は、CSP の sandbox でオリジンを切り離して返す。
+# スクリプトは動くが、API と同じオリジンにならないので、ブラウザ・アプリの WebView に付いた cookie で /api/term/send などを呼べない
+# （2026-12-05 提出前レビュー: 外から取ってきた HTML を会話に出して開くと、中のスクリプトが Mac でコマンドを動かせた）。
+# 画像・PDF などに sandbox を付けると WebKit が表示しないことがあるので、ほかの種類は nosniff だけ
+USER_DOC_SUFFIXES = {".html", ".htm", ".xhtml", ".svg", ".svgz", ".xml"}
+USER_DOC_CSP = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-downloads"
+
+
+def _user_file_headers(p: Path) -> dict:
+    h = {"X-Content-Type-Options": "nosniff"}
+    if p.suffix.lower() in USER_DOC_SUFFIXES:
+        h["Content-Security-Policy"] = USER_DOC_CSP
+    return h
+
+
+def _user_file_response(p: Path, dl: int = 0, filename: str | None = None) -> FileResponse:
+    """利用者が持ち込んだファイルを返す。dl なら保存させる（Content-Disposition: attachment）"""
+    return FileResponse(p, filename=filename or p.name, headers=_user_file_headers(p)) if dl \
+        else FileResponse(p, headers=_user_file_headers(p))
+
+
 @app.get("/api/claude/upload/{fname}")
 def claude_upload_get(fname: str, dl: int = 0):
     if not UPLOAD_RE.match(fname) or not (UPLOADS / fname).exists():
         raise HTTPException(404, "not found")
     p = UPLOADS / fname
-    return FileResponse(p, filename=fname) if dl else FileResponse(p)
+    return _user_file_response(p, dl, fname)
 
 
 # ---------- 会話中に提示されたファイルの配信 ----------
@@ -4750,7 +5065,7 @@ def session_file(path: str, session: str = "", id: str = "", dir: str = "",
     if p.stat().st_size > 20 * 1024 * 1024:
         raise HTTPException(400, "20MBを超えるファイルは開けません")
     # dl=1: Content-Disposition: attachment を付けて端末への保存にする
-    return FileResponse(p, filename=p.name) if dl else FileResponse(p)
+    return _user_file_response(p, dl)
 
 
 @app.get("/api/agents/usage")
@@ -4980,7 +5295,7 @@ def preview_page(pid: str):
     f = PREVIEWS_DIR / f"{pid}.html"
     if not f.is_file():
         raise HTTPException(404, "not found")
-    return FileResponse(f, media_type="text/html")
+    return FileResponse(f, media_type="text/html", headers=_user_file_headers(f))
 
 
 # ---------- プッシュ通知（Web Push / iOS 16.4+のPWA対応） ----------
@@ -5426,7 +5741,7 @@ def _dialog_command(cmd: dict, wait: float = 12.0) -> dict:
             return {"ok": bool(la.get("ok")), **la}
     if DIALOG_CMD.exists():
         DIALOG_CMD.unlink(missing_ok=True)
-        raise HTTPException(503, "監視プロセスが応答しません（ジョブが止まっている可能性）")
+        raise HTTPException(503, "監視プロセスが応答しません（ジョブが停止している可能性）")
     raise HTTPException(504, "結果を取得できませんでした")
 
 
@@ -5480,9 +5795,9 @@ def _autologin_user() -> str:
 # 画面の文（アプリが出す）。古いアプリは自前の文（FileVault の解除の話）を出す
 RESTART_TEXT = {
     "authrestart": {"note": "FileVault の解除とログインは自動で行います。外出先からでも、Remote Code が使えるところまで戻ります",
-                    "confirm": "1 分後に再起動します。FileVault の解除とログインは自動で行い、約 2 分でまた使えるようになります。Mac で動いている会話とアプリは止まります。"},
+                    "confirm": "1 分後に再起動します。FileVault の解除とログインは自動で行い、約 2 分でまた使えるようになります。Mac で実行中の会話とアプリは終了します。"},
     "plain": {"note": "ログインは自動で行います。外出先からでも、Remote Code が使えるところまで戻ります",
-              "confirm": "1 分後に再起動します。ログインは自動で行い、約 2 分でまた使えるようになります。Mac で動いている会話とアプリは止まります。"},
+              "confirm": "1 分後に再起動します。ログインは自動で行い、約 2 分でまた使えるようになります。Mac で実行中の会話とアプリは終了します。"},
 }
 
 
@@ -5566,7 +5881,7 @@ def mac_restart(req: MacRestartReq):
             return {"ok": True, "at": at,
                     "detail": f"{delay} 分後に再起動します。FileVault の解除とログインは自動で行い、約 1 分で戻ります"}
     p.kill()
-    raise HTTPException(504, "再起動の予約を確かめられませんでした（restart.log）")
+    raise HTTPException(504, "再起動の予約を確認できませんでした（restart.log）")
 
 
 def _plain_restart(delay: int) -> dict:
@@ -5648,9 +5963,9 @@ def dialog_auth(req: DialogAuthReq):
 
 
 # 入力欄のある窓に値を入れて押す（iOS の合格条件 416）。
-# 値（パスワードを含む）はファイルに書かない。サーバーの中に 30 秒だけ持ち、監視プロセスへは使い切りの合言葉だけを
-# cmd.json で渡す。監視プロセスは合言葉で /api/dialog/fill-values から 1 回だけ受け取る。値は記録にも書かない
-_FILL_VALUES: dict = {}   # 合言葉 → (期限, 値の並び)
+# 値（パスワードを含む）はファイルに書かない。サーバーの中に 30 秒だけ持ち、監視プロセスへは使い切りのトークンだけを
+# cmd.json で渡す。監視プロセスはトークンで /api/dialog/fill-values から 1 回だけ受け取る。値は記録にも書かない
+_FILL_VALUES: dict = {}   # トークン → (期限, 値の並び)
 _FILL_LOCK = threading.Lock()
 FILL_KINDS = ("text", "secure", "area", "check")
 
@@ -5703,7 +6018,7 @@ def dialog_fill(req: DialogFillReq):
 
 @app.get("/api/dialog/fill-values")
 def dialog_fill_values(token: str, request: Request):
-    """監視プロセス（同じ Mac）が、入れる値を合言葉で 1 回だけ受け取る。tailscale serve を通った要求
+    """監視プロセス（同じ Mac）が、入れる値をトークンで 1 回だけ受け取る。tailscale serve を通った要求
     （転送の見出しつき）と、ほかの機械からの要求は断る"""
     h = request.headers
     if (request.client is None or request.client.host not in ("127.0.0.1", "::1")
@@ -5712,7 +6027,7 @@ def dialog_fill_values(token: str, request: Request):
     with _FILL_LOCK:
         item = _FILL_VALUES.pop(token, None)
     if not item or item[0] < time.time():
-        raise HTTPException(404, "合言葉が違うか、時間切れです")
+        raise HTTPException(404, "トークンが違うか、期限切れです")
     return {"values": item[1]}
 
 
@@ -5822,7 +6137,7 @@ def _suggest_spawn(title: str, prompt: str) -> str:
 
 def _suggest_run(**kw) -> dict:
     if not _suggest_lock.acquire(blocking=False):
-        raise HTTPException(409, "提案の処理が動いています")
+        raise HTTPException(409, "提案の処理を実行中です")
     try:
         live = set(run([TMUX, "list-sessions", "-F", "#{session_name}"], quiet=True).splitlines())
         r = suggest_mod.run_cycle(SUGGEST_CFG, SUGGEST_STATE, claude_bin=CLAUDE_BIN, spawn=_suggest_spawn,
@@ -5830,7 +6145,7 @@ def _suggest_run(**kw) -> dict:
     finally:
         _suggest_lock.release()
     for a in r["alerts"]:
-        push_send({"title": "提案の取り元が止まっています", "kind": "提案",
+        push_send({"title": "提案の取り元が停止しています", "kind": "提案",
                    "body": f"{a['source']}: {a['error']}", "url": "/", "tag": f"suggest-fail-{a['source']}"})
     if r["ran"] or r["new_items"] or r["spawned"] or r["errors"]:
         print(f"[suggest] 取り元={r['ran']} 新しい連絡={r['new_items']} 提案={r['suggested']} 会話={r['spawned']} "
@@ -5894,15 +6209,15 @@ def suggest_inject(req: SuggestInject):
     return _suggest_run(only="\x00", inject=[item])
 
 
-# ---------- 合言葉と使える機能（rc_auth.py。工程表 4-2・4-5） ----------
-# Tailscale 越しの要求を端末ごとの合言葉で照合する。auth.json が無いサーバ（今まで使っていた Mac）は open（照合しない）で
-# 始まり、アプリとブラウザに合言葉を配ってから required に切り替える。導入のスクリプトで入れた Mac は required で始まる。
+# ---------- アクセストークンと使える機能（rc_auth.py。工程表 4-2・4-5） ----------
+# Tailscale 越しの要求を端末ごとのアクセストークンで照合する。auth.json が無いサーバ（今まで使っていた Mac）は open（照合しない）で
+# 始まり、アプリとブラウザにアクセストークンを配ってから required に切り替える。導入のスクリプトで入れた Mac は required で始まる。
 
 # auth_trust_local を false にすると Mac の中の要求も照合する（試しのサーバにシミュレータからつなぐ時だけ。既定は true）
 AUTH = rc_auth.Store(BASE / "auth.json", trust_local=CONFIG.get("auth_trust_local", True) is not False)
 if AUTH.ensure("open"):
     print("[auth] auth.json を作りました（open: 照合しない。required への切り替えは scripts/rc-auth.py mode required）", flush=True)
-print(f"[auth] mode={AUTH.mode} 合言葉={len(AUTH.devices())}", flush=True)
+print(f"[auth] mode={AUTH.mode} アクセストークン={len(AUTH.devices())}", flush=True)
 
 
 def _server_version() -> dict:
@@ -6030,11 +6345,13 @@ def _features() -> dict:
     f["suggest"] = on() if SUGGEST_CFG["enabled"] else off("設定で切ってあります")
     f["claude"] = _claude_state()
     # 許可ダイアログ・画面ロックの解除・再起動・見通しのカードは、配るサーバでは切る（年明け・本人専用。工程表 2 章）。
-    # 合言葉の仕組みより前から使っている Mac（auth.json をサーバが作った = origin "existing"）は、今までどおり出す
+    # アクセストークンの仕組みより前から使っている Mac（auth.json をサーバが作った = origin "existing"）は、今までどおり出す
     legacy = AUTH.origin == "existing"
     for n in ("progress", "dialogs", "unlock", "restart"):
         f[n] = on() if legacy else off()
     f["cards"] = on(kinds=list(cards_mod.KINDS), actions=list(cards_mod.ACTIONS))
+    # 質問の Type something（自由入力）に答える口 POST /api/term/ask-other（iOS 条件 651）
+    f["ask_other"] = on(max=ASK_OTHER_MAX)
     pc = _pages_conf()
     if pc["dir"]:
         f["pages"] = on(dir=str(pc["dir"]), url=pc["url"], values=True, **({"serve": True, "choose": True} if pc["serve"] else {}))
@@ -6120,9 +6437,16 @@ if EXT_DIR.is_dir():
 
 if HAS_PWA:
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
-# 合言葉の照合は一番外側（最後に足したミドルウェアが最初に動く）。HTTP・WebSocket・静的ファイル・拡張の口のすべてにかける。
-# ブラウザ用の画面が無ければ、ページを開いたブラウザに合言葉を渡さない
+# アクセストークンの照合は一番外側（最後に足したミドルウェアが最初に動く）。HTTP・WebSocket・静的ファイル・拡張の口のすべてにかける。
+# ブラウザ用の画面が無ければ、ページを開いたブラウザにアクセストークンを渡さない
 app.add_middleware(rc_auth.AuthMiddleware, store=AUTH, pages=rc_auth.PAGE_PATHS if HAS_PWA else frozenset())
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=PORT)
+    # server.log を際限なく増やさない（rc_log.py）。ポーリングの成功の行は出さず、5MB で server.log.1 に回す。
+    # uvicorn.Config がログの設定を作り直すので、絞り込みはその後に付ける
+    _uv = uvicorn.Config(app, host="127.0.0.1", port=PORT)
+    rc_log.quiet_access_log()
+    rc_log.start_rotation(BASE / "server.log")
+    # launchd が補助プログラムの標準出力を向けた記録と、更新の記録（install.sh・scripts/update-apply.sh）。1MB を超えたら古い半分を捨てる
+    rc_log.start_trimming([BASE / "mactab" / "screen.log", BASE / "mactab" / "inject.log", BASE / "term-relay.out.log", BASE / "update.log"])
+    uvicorn.Server(_uv).run()

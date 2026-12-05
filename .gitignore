@@ -40,7 +40,7 @@ config.json.bak-*
 # 提案（suggest.py）の覚え・最初の発言の控え・取り元の覚え。マシンごと
 .suggest/
 
-# 合言葉のハッシュ（rc_auth.py）。マシンごと
+# アクセストークン・ペアリングコードのハッシュ（rc_auth.py）。マシンごと
 auth.json
 auth.json.lock
 auth.json.tmp
