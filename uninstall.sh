@@ -9,12 +9,12 @@ UID_N=$(id -u)
 ok()   { printf '\033[32m✓\033[0m %s\n' "$1"; }
 warn() { printf '\033[33m!\033[0m %s\n' "$1"; }
 
-echo "== Remote Code を外します =="
+echo "== Remote Code をアンインストールします =="
 for label in com.remotecode.server com.remotecode.term-relay com.remotecode.mac-control com.remotecode.mac-screen; do
   if [ -f "$LA/$label.plist" ] && grep -q "$DIR/" "$LA/$label.plist"; then
     launchctl bootout "gui/$UID_N/$label" 2>/dev/null
     rm -f "$LA/$label.plist"
-    ok "常駐 $label を外しました"
+    ok "常駐 $label を削除しました"
   fi
 done
 
@@ -36,9 +36,9 @@ for host in (d.get('Web') or {}).values():
             print(path)
 " | while read -r path; do
     if "$TAILSCALE" serve --bg --set-path "$path" off >/dev/null 2>&1; then
-      ok "Tailscale serve の $path を外しました"
+      ok "Tailscale serve の $path の公開を解除しました"
     else
-      warn "Tailscale serve の $path を外せませんでした（tailscale serve status で見てください）"
+      warn "Tailscale serve の $path の公開を解除できませんでした（tailscale serve status で確認してください）"
     fi
   done
 fi
@@ -47,16 +47,16 @@ fi
 # フック（質問の控え）が書いた Claude Code の質問の中身。フックを外すと 1 日での掃除も止まるので、ここで消す（2026-12-05 プライバシーポリシーと合わせる）
 ASKDIR="$HOME/.claude/state/ask-pending"
 if [ -d "$ASKDIR" ]; then
-  rm -rf "$ASKDIR" && ok "Claude Code の質問の控え（~/.claude/state/ask-pending）を消しました"
+  rm -rf "$ASKDIR" && ok "Claude Code の質問の控え（~/.claude/state/ask-pending）を削除しました"
 fi
 
 if [ "${1:-}" = "--remove-folder" ]; then
   case "$DIR" in
-    "$HOME"|"$HOME/"|/|"") warn "フォルダ $DIR は消しません" ;;
-    *) rm -rf "$DIR" && ok "フォルダ $DIR を消しました" ;;
+    "$HOME"|"$HOME/"|/|"") warn "フォルダ $DIR は削除しません" ;;
+    *) rm -rf "$DIR" && ok "フォルダ $DIR を削除しました" ;;
   esac
 else
-  echo "フォルダ $DIR は残しています（消すときは ./uninstall.sh --remove-folder）"
+  echo "フォルダ $DIR は残しています（削除するときは ./uninstall.sh --remove-folder）"
 fi
-echo "Mac タブの補助プログラム（Remote Code 画面・Remote Code 操作）の許可は、システム設定 → プライバシーとセキュリティ の「画面収録とシステムオーディオ録音」と「アクセシビリティ」（macOS 27 は「デバイスの制御とデータへのアクセス」）の一覧から外せます"
-echo "== 外し終わりました =="
+echo "Mac タブの補助プログラム（Remote Code 画面・Remote Code 操作）の許可は、システム設定 → プライバシーとセキュリティ の「画面収録とシステムオーディオ録音」と「アクセシビリティ」（macOS 27 は「デバイスの制御とデータへのアクセス」）の一覧から削除できます"
+echo "== アンインストールが完了しました =="
